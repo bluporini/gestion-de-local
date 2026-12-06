@@ -21,8 +21,8 @@ from app.routes.envios import envios_bp
 def _frontend_dir() -> str:
     """
     Ubicación de la carpeta frontend/, tanto en desarrollo como empaquetado
-    con PyInstaller (--onefile). En el exe, los archivos agregados con
-    --add-data quedan extraídos en sys._MEIPASS al arrancar.
+    con PyInstaller (--onedir). En el build, los archivos agregados con
+    --add-data quedan en _internal/ junto al exe, que es sys._MEIPASS.
     """
     if getattr(sys, "frozen", False):
         base = sys._MEIPASS  # type: ignore[attr-defined]

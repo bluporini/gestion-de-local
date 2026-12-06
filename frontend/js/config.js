@@ -301,3 +301,78 @@ export async function subirBackupSupabase() {
     }
   }
 }
+
+
+// ---------- Actualizaciones ----------
+
+/** Muestra la versión instalada y si se puede actualizar desde acá. */
+export async function cargarVersionApp() {
+  const res = await apiFetch('/api/update/version');
+  if (!res.ok) return;
+  const { version, puede_actualizar } = await res.json();
+  $('#versionApp').textContent = version || '—';
+  $('#btnBuscarUpdate').disabled = !puede_actualizar;
+  $('#btnBuscarUpdate').title = puede_actualizar ? '' : 'Solo disponible en la app instalada';
+}
+
+
+/** Busca una versión nueva en el momento (corre el chequeo del updater). */
+export async function buscarActualizacion() {
+  const msg = $('#msgUpdate');
+  const boton = $('#btnBuscarUpdate');
+  $('#btnAplicarUpdate').style.display = 'none';
+  boton.disabled = true;
+  msg.className = 'msg';
+  msg.textContent = '⏳ Buscando actualizaciones...';
+
+  try {
+    const res = await apiFetch('/api/update/buscar', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'No se pudo buscar actualizaciones.');
+
+    if (data.update_available) {
+      msg.className = 'msg ok';
+      msg.textContent = `Hay una versión nueva: ${data.latest_version}.`;
+      $('#btnAplicarUpdate').textContent = `⬇️ Actualizar ahora a ${data.latest_version}`;
+      $('#btnAplicarUpdate').style.display = '';
+    } else {
+      msg.className = 'msg ok';
+      msg.textContent = '✓ Ya tenés la última versión.';
+    }
+  } catch (err) {
+    msg.className = 'msg error';
+    msg.textContent = err.message;
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+
+/**
+ * Instala la versión nueva: la app guarda un respaldo, se cierra y se
+ * vuelve a abrir sola ya actualizada.
+ */
+export async function aplicarActualizacion() {
+  if (!confirm('La app se va a cerrar y volver a abrir sola, ya actualizada. Puede tardar un minuto. ¿Continuar?')) return;
+
+  const msg = $('#msgUpdate');
+  $('#btnAplicarUpdate').disabled = true;
+  $('#btnBuscarUpdate').disabled = true;
+  msg.className = 'msg';
+  msg.textContent = '⏳ Guardando respaldo y preparando la actualización...';
+
+  try {
+    const res = await apiFetch('/api/update/aplicar', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'No se pudo actualizar.');
+
+    msg.className = 'msg ok';
+    msg.textContent = 'Actualizando… La app se va a cerrar y abrir sola. '
+      + 'Cuando aparezca su ventana, tocá "Abrir en el navegador". Ya podés cerrar esta pestaña.';
+  } catch (err) {
+    msg.className = 'msg error';
+    msg.textContent = err.message;
+    $('#btnAplicarUpdate').disabled = false;
+    $('#btnBuscarUpdate').disabled = false;
+  }
+}

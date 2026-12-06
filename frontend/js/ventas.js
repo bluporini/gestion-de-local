@@ -1,9 +1,17 @@
 import { $, apiUrlInput, apiFetch } from './api.js';
-import { money, esc, desformatearMiles, attachFormateoMiles, renderPaginacion, detallePago, parseFechaUTC, formatoFechaHora } from './utils.js';
+import { money, esc, coincideBusqueda, desformatearMiles, attachFormateoMiles, renderPaginacion, detallePago, parseFechaUTC, formatoFechaHora, hoyISO } from './utils.js';
 import { variantesIndex, cargarIndiceBusqueda } from './productos.js';
 import { botonNota, abrirModalNota } from './nota-modal.js';
 
+/** Lo que se muestra en la columna de productos de un ingreso genérico. */
+export const TEXTO_INGRESO_GENERICO = '<em style="color:var(--muted)">Ingreso genérico</em>';
+
+/** Etiqueta que se muestra junto al estado de un regalo. */
+export const BADGE_REGALO = '<span class="badge regalo">🎁 Regalo</span>';
+
 let paginaVentas = 1;
+// El modal de venta también se usa para registrar regalos.
+let modoRegalo = false;
 let ventasCache = [];
 export let carrito = [];
 
@@ -33,18 +41,19 @@ export async function cargarVentas(page = 1) {
       <td>${formatoFechaHora(parseFechaUTC(v.fecha))}</td>
       <td>${esc(v.codigo) || '—'}</td>
       <td>${esc(v.cliente) || '—'}</td>
-      <td>${(v.venta_items || []).map(i => `${i.cantidad}× ${esc(i.variantes_producto?.productos?.nombre)} (${esc(i.variantes_producto?.codigo)})`).join('<br>')}</td>
+      <td>${v.generica ? TEXTO_INGRESO_GENERICO : (v.venta_items || []).map(i => `${i.cantidad}× ${esc(i.variantes_producto?.productos?.nombre)} (${esc(i.variantes_producto?.codigo)})`).join('<br>')}</td>
       <td>${detallePago(v)}</td>
       <td>${money(v.total)}</td>
       <td>${money(v.ganancia)}</td>
       <td>
         <span class="badge ${esc(v.estado)}">${esc(v.estado)}</span>
         ${v.canal === 'virtual' ? '<span class="badge virtual">Virtual</span>' : '<span class="badge local">Local</span>'}
+        ${v.regalo ? BADGE_REGALO : ''}
         ${v.tiene_cambio ? '<span class="badge cambio">Cambio</span>' : ''}
       </td>
       <td>
         <div class="row-actions">
-          <button class="btn icon small" onclick="abrirEditarVenta('${v.id}', ${esc(JSON.stringify(v.cliente || ''))}, ${esc(JSON.stringify(v.metodo_pago || ''))}, '${v.canal === 'virtual' ? 'virtual' : 'local'}')">✏️</button>
+          <button class="btn icon small" onclick="abrirEditarVenta('${v.id}')">✏️</button>
           <button class="btn danger small" onclick="borrarVenta('${v.id}')">🗑</button>
           ${v.estado === 'realizada' ? `<button class="btn danger small" onclick="marcarDevolucion('${v.id}')">Devolución</button>` : ''}
         </div>
@@ -118,17 +127,44 @@ export async function borrarVenta(ventaId, refrescarTodo) {
 
 
 /**
+ * Devuelve el día local (YYYY-MM-DD) de una fecha guardada en UTC.
+ *
+ * @param {string} fechaStr - Fecha tal como viene de la API.
+ * @returns {string}
+ */
+function diaLocalISO(fechaStr) {
+  const d = parseFechaUTC(fechaStr);
+  if (!d) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+
+/**
  * Abre el modal para editar una venta y carga sus datos actuales.
  *
- * @param {number|string} id - Identificador de la venta.
- * @param {string} cliente - Nombre del cliente.
- * @param {string} metodo - Método de pago utilizado en la venta.
- * @param {string} canal - Canal de la venta ('local' o 'virtual').
+ * @param {number|string} id - Identificador de la venta (se busca en la
+ *   página de ventas cargada).
  */
-export function abrirEditarVenta(id, cliente, metodo, canal) {
+export function abrirEditarVenta(id) {
+  const v = ventasCache.find(x => String(x.id) === String(id));
+  if (!v) return;
+  const metodo = v.metodo_pago || '';
+  const canal = v.canal === 'virtual' ? 'virtual' : 'local';
+
   $('#ventaIdEdit').value = id;
-  $('#editCliente').value = cliente || '';
+  const dia = diaLocalISO(v.fecha);
+  $('#editFechaVenta').value = dia;
+  $('#editFechaVenta').dataset.original = dia;
+  $('#editFechaVenta').max = hoyISO();
+  $('#editCliente').value = v.cliente || '';
   $('#editMetodoPago').value = metodo;
+  // Un regalo no se cobró: no tiene método de pago para cambiar, pero sí
+  // se puede elegir si su costo resta de la ganancia.
+  $('#editBloqueMetodo').style.display = v.regalo ? 'none' : 'block';
+  $('#editBloqueRestarCosto').style.display = v.regalo ? 'flex' : 'none';
+  const restaCosto = v.regalo && v.ganancia < 0;
+  $('#editRestarCosto').checked = restaCosto;
+  $('#editRestarCosto').dataset.original = restaCosto ? '1' : '0';
   seleccionarCanal('editCanal', canal || 'local');
   $('#msgEditarVenta').textContent = '';
   $('#modalEditarVenta').classList.add('active');
@@ -148,9 +184,24 @@ export async function guardarEdicionVenta(refrescarDashboard) {
   const id = $('#ventaIdEdit').value;
   const body = {
     cliente: $('#editCliente').value,
-    metodo_pago: $('#editMetodoPago').value,
     canal: canalSeleccionado('editCanal'),
   };
+  if ($('#editBloqueMetodo').style.display !== 'none') {
+    body.metodo_pago = $('#editMetodoPago').value;
+  }
+  if ($('#editBloqueRestarCosto').style.display !== 'none') {
+    const restar = $('#editRestarCosto').checked;
+    if (restar !== ($('#editRestarCosto').dataset.original === '1')) body.restar_costo = restar;
+  }
+  const fecha = $('#editFechaVenta').value;
+  if (fecha && fecha !== $('#editFechaVenta').dataset.original) {
+    if (fecha > hoyISO()) {
+      $('#msgEditarVenta').className = 'msg error';
+      $('#msgEditarVenta').textContent = 'La fecha no puede ser futura';
+      return;
+    }
+    body.fecha = fecha;
+  }
   const res = await apiFetch(`/api/ventas/${id}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
@@ -159,8 +210,9 @@ export async function guardarEdicionVenta(refrescarDashboard) {
     refrescarDashboard();
     setTimeout(() => $('#modalEditarVenta').classList.remove('active'), 300);
   } else {
+    const err = await res.json().catch(() => ({}));
     $('#msgEditarVenta').className = 'msg error';
-    $('#msgEditarVenta').textContent = 'No se pudo guardar';
+    $('#msgEditarVenta').textContent = err.error || 'No se pudo guardar';
   }
 }
 
@@ -198,6 +250,34 @@ function canalSeleccionado(id) {
  * como método de pago predeterminado y carga el índice de búsqueda de productos.
  */
 export function abrirModalVenta() {
+  abrirModalVentaEnModo(false);
+}
+
+
+/**
+ * Abre el modal de venta en modo regalo: mismos productos y carrito, pero
+ * sin cobro, con fecha elegible y la opción de restar el costo de la ganancia.
+ */
+export function abrirModalRegalo() {
+  abrirModalVentaEnModo(true);
+}
+
+
+function abrirModalVentaEnModo(regalo) {
+  modoRegalo = regalo;
+  $('#tituloModalVenta').textContent = regalo ? '🎁 Nuevo regalo' : 'Nueva venta';
+  $('#labelCliente').textContent = regalo ? 'A quién se regaló' : 'Cliente';
+  $('#inputCliente').placeholder = regalo ? 'Nombre (opcional)' : 'Nombre del cliente (opcional)';
+  $('#inputNotaVenta').placeholder = regalo ? 'Motivo del regalo (sorteo, canje, compensación...)' : 'Notas sobre la venta...';
+  $('#btnConfirmarVenta').textContent = regalo ? 'Registrar regalo' : 'Confirmar venta';
+  $('#labelTotalCarrito').textContent = regalo ? 'Costo de lo regalado' : 'Total';
+  $('#bloqueRegalo').style.display = regalo ? 'block' : 'none';
+  $('#bloqueMetodoPago').style.display = regalo ? 'none' : 'block';
+  const hoy = hoyISO();
+  $('#inputFechaRegalo').value = hoy;
+  $('#inputFechaRegalo').max = hoy;
+  $('#checkRestarCosto').checked = false;
+
   carrito = [];
   renderCarrito();
   $('#inputCliente').value = '';
@@ -222,13 +302,17 @@ export function abrirModalVenta() {
  */
 export function onCambioMetodoPago() {
   const metodo = $('#selectMetodoPago').value;
-  $('#pagoEfectivo').style.display = metodo === 'efectivo' ? 'block' : 'none';
-  $('#pagoTarjeta').style.display = (metodo === 'tarjeta_credito' || metodo === 'tarjeta_debito') ? 'block' : 'none';
-  if (metodo === 'efectivo') calcularVuelto();
+  $('#pagoEfectivo').style.display = !modoRegalo && metodo === 'efectivo' ? 'block' : 'none';
+  $('#pagoTarjeta').style.display = !modoRegalo && (metodo === 'tarjeta_credito' || metodo === 'tarjeta_debito') ? 'block' : 'none';
+  if (!modoRegalo && metodo === 'efectivo') calcularVuelto();
 }
 
 function totalActualCarrito() {
   return carrito.reduce((a, c) => a + c.precio * c.cantidad, 0);
+}
+
+function costoActualCarrito() {
+  return carrito.reduce((a, c) => a + (c.costo || 0) * c.cantidad, 0);
 }
 
 
@@ -270,7 +354,7 @@ export function initBuscadorProducto() {
     $('#varianteSeleccionada').value = '';
     if (!q) { buscadorResultados.classList.remove('active'); return; }
 
-    const coincidencias = variantesIndex.filter(v => v.texto.toLowerCase().includes(q)).slice(0, 8);
+    const coincidencias = variantesIndex.filter(v => coincideBusqueda(v.texto, q)).slice(0, 8);
     if (!coincidencias.length) {
       buscadorResultados.innerHTML = '<div class="buscador-item">Sin resultados</div>';
     } else {
@@ -326,7 +410,7 @@ export function agregarAlCarrito() {
   if (existente) {
     existente.cantidad += cantidad;
   } else {
-    carrito.push({ variante_id: v.variante_id, nombre: v.texto, precio: v.precio, cantidad });
+    carrito.push({ variante_id: v.variante_id, nombre: v.texto, precio: v.precio, costo: v.costo, cantidad });
   }
   renderCarrito();
 
@@ -358,11 +442,17 @@ export function renderCarrito() {
   if (!carrito.length) {
     cont.innerHTML = '<div class="empty">Carrito vacío. Buscá y agregá productos arriba.</div>';
   } else {
+    // En un regalo se muestra el costo, que es lo que el negocio pone.
     cont.innerHTML = carrito.map((c, i) => `
       <div class="carrito-item">
         <span>${c.cantidad}× ${esc(c.nombre)}</span>
-        <span>${money(c.precio * c.cantidad)} <button class="btn danger small" onclick="quitarDelCarrito(${i})">×</button></span>
+        <span>${money((modoRegalo ? (c.costo || 0) : c.precio) * c.cantidad)} <button class="btn danger small" onclick="quitarDelCarrito(${i})">×</button></span>
       </div>`).join('');
+  }
+  if (modoRegalo) {
+    const costo = costoActualCarrito();
+    $('#totalCarrito').value = $('#checkRestarCosto').checked ? `-${money(costo)} de ganancia` : money(costo);
+    return;
   }
   const total = totalActualCarrito();
   $('#totalCarrito').value = money(total);
@@ -382,6 +472,7 @@ export function renderCarrito() {
  */
 export async function confirmarVenta(refrescarTodo) {
   if (!carrito.length) { $('#msgVenta').className = 'msg error'; $('#msgVenta').textContent = 'Agregá al menos un producto'; return; }
+  if (modoRegalo) return confirmarRegalo(refrescarTodo);
 
   const metodo = $('#selectMetodoPago').value;
   const body = {
@@ -419,5 +510,133 @@ export async function confirmarVenta(refrescarTodo) {
     const err = await res.json();
     $('#msgVenta').className = 'msg error';
     $('#msgVenta').textContent = err.error || 'Error al registrar la venta';
+  }
+}
+
+
+// ---------- Ingreso genérico ----------
+
+/**
+ * Activa el formato con puntos de miles en los montos del modal de ingreso
+ * genérico. Se llama una sola vez al iniciar la app.
+ */
+export function initIngresoGenerico() {
+  attachFormateoMiles($('#inputMontoIngreso'));
+  attachFormateoMiles($('#inputGananciaIngreso'));
+}
+
+
+/**
+ * Abre el modal de ingreso genérico con los campos vacíos y la fecha de hoy.
+ */
+export function abrirModalIngresoGenerico() {
+  const hoy = hoyISO();
+  $('#inputFechaIngreso').value = hoy;
+  $('#inputFechaIngreso').max = hoy;
+  $('#inputMontoIngreso').value = '';
+  $('#inputGananciaIngreso').value = '';
+  $('#selectMetodoIngreso').value = 'efectivo';
+  $('#selectTipoTarjetaIngreso').value = '';
+  $('#inputClienteIngreso').value = '';
+  $('#inputNotaIngreso').value = '';
+  $('#msgIngreso').textContent = '';
+  seleccionarCanal('canalIngreso', 'local');
+  onCambioMetodoIngreso();
+  $('#modalIngresoGenerico').classList.add('active');
+}
+
+
+/** Muestra el tipo de tarjeta solo si el método de pago es con tarjeta. */
+export function onCambioMetodoIngreso() {
+  const metodo = $('#selectMetodoIngreso').value;
+  $('#pagoTarjetaIngreso').style.display =
+    (metodo === 'tarjeta_credito' || metodo === 'tarjeta_debito') ? 'block' : 'none';
+}
+
+
+/**
+ * Valida y registra el ingreso genérico.
+ *
+ * @param {Function} refrescarTodo - Actualiza la interfaz después de registrarlo.
+ * @returns {Promise<void>}
+ */
+export async function confirmarIngresoGenerico(refrescarTodo) {
+  const msg = $('#msgIngreso');
+  const error = (texto) => { msg.className = 'msg error'; msg.textContent = texto; };
+
+  const fecha = $('#inputFechaIngreso').value;
+  const monto = desformatearMiles($('#inputMontoIngreso').value);
+  const gananciaTexto = $('#inputGananciaIngreso').value;
+  const ganancia = gananciaTexto ? desformatearMiles(gananciaTexto) : null;
+
+  if (!fecha) return error('Elegí la fecha de la venta');
+  if (fecha > hoyISO()) return error('La fecha no puede ser futura');
+  if (isNaN(monto) || monto <= 0) return error('Ingresá un monto mayor a cero');
+  if (ganancia !== null && ganancia > monto) return error('La ganancia no puede ser mayor que el monto');
+
+  const metodo = $('#selectMetodoIngreso').value;
+  const body = {
+    fecha,
+    monto,
+    ganancia,
+    metodo_pago: metodo,
+    canal: canalSeleccionado('canalIngreso'),
+    cliente: $('#inputClienteIngreso').value || null,
+    nota: $('#inputNotaIngreso').value,
+  };
+  if (metodo === 'tarjeta_credito' || metodo === 'tarjeta_debito') {
+    body.tipo_tarjeta = $('#selectTipoTarjetaIngreso').value || null;
+  }
+
+  const res = await apiFetch('/api/ventas/generica', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+
+  if (res.ok) {
+    msg.className = 'msg ok';
+    msg.textContent = 'Ingreso registrado ✅';
+    refrescarTodo();
+    setTimeout(() => $('#modalIngresoGenerico').classList.remove('active'), 700);
+  } else {
+    const err = await res.json().catch(() => ({}));
+    error(err.error || 'Error al registrar el ingreso');
+  }
+}
+
+
+/**
+ * Registra el carrito como regalo: baja el stock sin cobrar.
+ *
+ * @param {Function} refrescarTodo - Actualiza la interfaz después de registrarlo.
+ * @returns {Promise<void>}
+ */
+async function confirmarRegalo(refrescarTodo) {
+  const msg = $('#msgVenta');
+  const fecha = $('#inputFechaRegalo').value;
+  if (!fecha) { msg.className = 'msg error'; msg.textContent = 'Elegí la fecha del regalo'; return; }
+  if (fecha > hoyISO()) { msg.className = 'msg error'; msg.textContent = 'La fecha no puede ser futura'; return; }
+
+  const body = {
+    fecha,
+    restar_costo: $('#checkRestarCosto').checked,
+    cliente: $('#inputCliente').value || null,
+    canal: canalSeleccionado('canalVenta'),
+    nota: $('#inputNotaVenta').value,
+    items: carrito.map(c => ({ variante_id: c.variante_id, cantidad: c.cantidad })),
+  };
+
+  const res = await apiFetch('/api/ventas/regalo', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+
+  if (res.ok) {
+    msg.className = 'msg ok';
+    msg.textContent = 'Regalo registrado 🎁';
+    refrescarTodo();
+    setTimeout(() => $('#modalVenta').classList.remove('active'), 700);
+  } else {
+    const err = await res.json().catch(() => ({}));
+    msg.className = 'msg error';
+    msg.textContent = err.error || 'Error al registrar el regalo';
   }
 }

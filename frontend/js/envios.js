@@ -355,7 +355,7 @@ export function initEnvios() {
         ? encontradas.map(v => `
           <div class="buscador-item" data-id="${v.id}">
             ${esc(v.codigo) || '—'} — ${esc(v.cliente) || 'Sin cliente'}
-            <div class="sub">${money(v.total)} · ${(v.venta_items || []).length} ítem(s)</div>
+            <div class="sub">${money(v.total)} · ${v.generica ? 'ingreso genérico' : `${(v.venta_items || []).length} ítem(s)`}</div>
           </div>`).join('')
         : '<div class="buscador-item">Sin resultados</div>';
       resultados.classList.add('active');

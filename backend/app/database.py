@@ -285,6 +285,28 @@ def _migrar_nota_ventas(conn):
         conn.commit()
 
 
+def _migrar_generica_ventas(conn):
+    """Agrega la columna generica a ventas si no existe.
+
+    Marca los ingresos genéricos (solo un monto, sin productos). Las
+    ventas anteriores quedan en 0 por el DEFAULT.
+    """
+    if "generica" not in _columnas(conn, "ventas"):
+        conn.execute("ALTER TABLE ventas ADD COLUMN generica INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+
+
+def _migrar_regalo_ventas(conn):
+    """Agrega la columna regalo a ventas si no existe.
+
+    Marca los regalos: salen del stock con total $0. Las ventas
+    anteriores quedan en 0 por el DEFAULT.
+    """
+    if "regalo" not in _columnas(conn, "ventas"):
+        conn.execute("ALTER TABLE ventas ADD COLUMN regalo INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+
+
 def _migrar_notas_sin_bloques(conn):
     """
     Las primeras notas (solo en desarrollo, nunca publicadas) estaban
@@ -357,6 +379,8 @@ def init_db():
     _migrar_canal_ventas(conn)
     _migrar_nota_productos(conn)
     _migrar_nota_ventas(conn)
+    _migrar_generica_ventas(conn)
+    _migrar_regalo_ventas(conn)
     _sincronizar_stock_productos(conn)
     _migrar_notas_sin_bloques(conn)
 

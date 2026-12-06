@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from pathlib import Path
 
 from datetime import datetime
 
@@ -52,6 +53,11 @@ CARPETA_DESARROLLO = "desarrollo"
 # fuera de la base a propósito: escribir en la base cambia su fecha de
 # modificación y haría parecer que siempre hay cambios sin respaldar.
 ESTADO_FILENAME = "estado_backup.json"
+
+# Tablas sin las cuales un respaldo no sirve. Si a la copia le falta
+# alguna, no se sube: evita respaldos de bases vacías o a medio crear,
+# que la limpieza del bucket podría tomar como "el más nuevo del mes".
+TABLAS_OBLIGATORIAS = ("productos", "variantes_producto", "ventas")
 
 
 def ruta_en_bucket(nombre_archivo):
@@ -162,10 +168,16 @@ def _crear_backup_comprimido(carpeta: str):
     ruta_copia = os.path.join(carpeta, "copia.db")
     ruta_backup = os.path.join(carpeta, nombre_archivo)
 
-    origen = sqlite3.connect(db_path)
+    # La base de la clienta se abre en modo solo lectura: el respaldo
+    # nunca debe poder modificarla.
+    # as_uri() escapa espacios y caracteres raros de la ruta (por ejemplo,
+    # un usuario de Windows con espacios en el nombre).
+    uri = Path(os.path.abspath(db_path)).as_uri() + "?mode=ro"
+    origen = sqlite3.connect(uri, uri=True)
     destino = sqlite3.connect(ruta_copia)
     try:
         origen.backup(destino)
+        _validar_copia(destino)
     finally:
         destino.close()
         origen.close()
@@ -175,6 +187,20 @@ def _crear_backup_comprimido(carpeta: str):
             shutil.copyfileobj(f_origen, f_destino)
 
     return ruta_backup, nombre_archivo
+
+
+def _validar_copia(conn):
+    """Levanta RuntimeError si a la copia le falta alguna tabla obligatoria."""
+    tablas = {
+        fila[0] for fila in
+        conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    faltan = [t for t in TABLAS_OBLIGATORIAS if t not in tablas]
+    if faltan:
+        raise RuntimeError(
+            "La base está incompleta (faltan las tablas "
+            f"{', '.join(faltan)}): no se sube el respaldo."
+        )
 
 
 def hacer_backup_ahora():

@@ -639,7 +639,9 @@ def crear_schema(conn):
             total_base REAL DEFAULT 0,
             ganancia_base REAL DEFAULT 0,
             canal TEXT NOT NULL DEFAULT 'local',
-            nota TEXT DEFAULT ''
+            nota TEXT DEFAULT '',
+            generica INTEGER NOT NULL DEFAULT 0,
+            regalo INTEGER NOT NULL DEFAULT 0
         );
 
 

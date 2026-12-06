@@ -24,13 +24,16 @@ import {
   cargarVentas, limpiarFiltroFechaVentas, marcarDevolucion, borrarVenta,
   abrirEditarVenta, guardarEdicionVenta, abrirModalVenta, onCambioMetodoPago,
   calcularVuelto, initBuscadorProducto, agregarAlCarrito, quitarDelCarrito,
-  confirmarVenta, seleccionarCanal, abrirNotaVenta
+  confirmarVenta, seleccionarCanal, abrirNotaVenta,
+  initIngresoGenerico, abrirModalIngresoGenerico, onCambioMetodoIngreso,
+  confirmarIngresoGenerico, abrirModalRegalo, renderCarrito
 } from './ventas.js';
 import {
   cargarTiposConfig, editarTipo, borrarTipo,
   initFormTipo, subirBackupSupabase,
   cargarUmbralStockBajo, initFormStockBajo,
-  restaurarDesdeArchivo, initExportar, exportarVentasCSV, exportarStockCSV
+  restaurarDesdeArchivo, initExportar, exportarVentasCSV, exportarStockCSV,
+  cargarVersionApp, buscarActualizacion, aplicarActualizacion
 } from './config.js';
 import { hoyISO } from './utils.js';
 import { cargarEstadisticas } from './estadisticas.js';
@@ -42,6 +45,7 @@ import {
   cargarNotas, initNotas, toggleNota, editarNota, guardarEdicionNota,
   cancelarEdicionNota, borrarNota
 } from './notas.js';
+import { initCierreModales } from './modal-cierre.js';
 
 
 /**
@@ -117,6 +121,7 @@ function cargarTodo() {
   cargarIndiceBusqueda();
   cargarTiposConfig();
   cargarUmbralStockBajo();
+  cargarVersionApp();
 }
 
 
@@ -133,7 +138,7 @@ document.querySelectorAll('nav button[data-tab]').forEach(btn => {
     if (btn.dataset.tab === 'productos') cargarProductos();
     if (btn.dataset.tab === 'ventas') cargarVentas();
     if (btn.dataset.tab === 'cambios') cargarCambios();
-    if (btn.dataset.tab === 'configuracion') { cargarTiposConfig(); cargarUmbralStockBajo(); }
+    if (btn.dataset.tab === 'configuracion') { cargarTiposConfig(); cargarUmbralStockBajo(); cargarVersionApp(); }
     if (btn.dataset.tab === 'estadisticas') cargarEstadisticas();
     if (btn.dataset.tab === 'envios') cargarEnvios();
     if (btn.dataset.tab === 'notas') cargarNotas();
@@ -167,7 +172,9 @@ initFormStockBajo(cargarDashboard);
 initExportar();
 initEnvios();
 initNotas();
+initCierreModales();
 initBuscadorProducto();
+initIngresoGenerico();
 initBuscadorVentaCambio();
 initBuscadorProductoNuevoCambio();
 
@@ -227,6 +234,11 @@ Object.assign(window, {
   seleccionarCanal,
   abrirNotaVenta,
   guardarEdicionVenta: () => guardarEdicionVenta(cargarDashboard),
+  abrirModalIngresoGenerico,
+  onCambioMetodoIngreso,
+  abrirModalRegalo,
+  renderCarrito,
+  confirmarIngresoGenerico: () => confirmarIngresoGenerico(refrescarTrasVenta),
 
   // configuración / tipos
   editarTipo,
@@ -235,6 +247,8 @@ Object.assign(window, {
   restaurarDesdeArchivo,
   exportarVentasCSV,
   exportarStockCSV,
+  buscarActualizacion,
+  aplicarActualizacion,
 
   // envíos
   abrirModalEnvio,

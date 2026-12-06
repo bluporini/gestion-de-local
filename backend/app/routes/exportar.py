@@ -15,6 +15,7 @@ NOMBRES_METODO_PAGO = {
     "tarjeta_credito": "Tarjeta crédito",
     "transferencia": "Transferencia",
     "otro": "Otro",
+    "regalo": "Regalo",
 }
 
 
@@ -92,6 +93,8 @@ def exportar_ventas():
             f"{i['cantidad']}x {i['nombre']} ({i['talle'] or '-'}/{i['color'] or '-'})"
             for i in cursor.fetchall()
         )
+        if v["generica"]:
+            productos = "Ingreso genérico"
         filas.append([
             v["codigo"] or "",
             _fecha_local(v["fecha"]),

@@ -104,19 +104,20 @@ Normalmente no hace falta compilar a mano: lo hace `.github/workflows/build-wind
 # supabase.env: SUPABASE_URL=... y SUPABASE_KEY=... (clave anon). Está en .gitignore.
 
 # 1. La app principal (en Windows, --add-data usa ; como separador; en Linux, :)
-pyinstaller --onefile --windowed --name GestionDeLocal --paths backend ^
+pyinstaller --onedir --windowed --name GestionDeLocal --paths backend ^
   --add-data "frontend;frontend" --add-data "schema.sql;." --add-data "supabase.env;." ^
-  launcher.py
+  --add-data "version.json;." launcher.py
 
 # 2. El updater (independiente, no necesita el frontend)
 pyinstaller --onefile --name updater installer/updater/updater.py
 ```
 
+- `--onedir`, no `--onefile`: ver "¿Por qué `--onedir`?" en [`actualizaciones.md`](./actualizaciones.md).
 - `--paths backend` es obligatorio: sin él, el `.exe` falla con `ModuleNotFoundError: No module named 'app'`.
 - `schema.sql` tiene que ir adentro: `init_db()` lo lee desde el bundle.
 - Sin `supabase.env`, la app funciona pero los respaldos no.
 
-Los ejecutables quedan en `dist/GestionDeLocal.exe` y `dist/updater.exe`. Para armar el instalador hay que copiarlos a `installer/dist/`, junto con un `updater_config.json` con el token de lectura del repo de releases (sin él, el updater no funciona), y compilar `installer/installer.iss` con Inno Setup.
+Quedan `dist/GestionDeLocal/` (el exe + `_internal/`) y `dist/updater.exe`. Para armar el instalador hay que copiarlos a `installer/dist/` (la carpeta como `installer/dist/GestionDeLocal/`), junto con un `updater_config.json` con el token de lectura del repo de releases (sin él, el updater no funciona), y compilar `installer/installer.iss` con Inno Setup.
 
 > **Importante:** compilar en Windows (o con una toolchain cruzada) para que el `.exe` funcione en la máquina del cliente. Compilar en Linux genera un binario ELF, no un `.exe`.
 

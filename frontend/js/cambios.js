@@ -1,5 +1,5 @@
 import { $, apiUrlInput, apiFetch } from './api.js';
-import { money, esc, desformatearMiles, attachFormateoMiles, renderPaginacion, parseFechaUTC, formatoFechaHora } from './utils.js';
+import { money, esc, coincideBusqueda, desformatearMiles, attachFormateoMiles, renderPaginacion, parseFechaUTC, formatoFechaHora } from './utils.js';
 import { variantesIndex } from './productos.js';
 import { botonNota, abrirModalNota } from './nota-modal.js';
 
@@ -245,7 +245,7 @@ export function initBuscadorVentaCambio() {
         if (!q) { resultados.classList.remove('active'); return; }
 
         debounce = setTimeout(async () => {
-            const res = await apiFetch(`/api/ventas/buscar?q=${encodeURIComponent(q)}`);
+            const res = await apiFetch(`/api/ventas/buscar?q=${encodeURIComponent(q)}&para_cambio=1`);
             const data = await res.json();
 
             if (!data.length) {
@@ -385,7 +385,7 @@ export function initBuscadorProductoNuevoCambio() {
         $('#varianteNuevaSeleccionadaCambio').value = '';
         if (!q) { resultados.classList.remove('active'); return; }
 
-        const coincidencias = variantesIndex.filter(v => v.texto.toLowerCase().includes(q)).slice(0, 8);
+        const coincidencias = variantesIndex.filter(v => coincideBusqueda(v.texto, q)).slice(0, 8);
         resultados.innerHTML = coincidencias.length
             ? coincidencias.map(v => `
           <div class="buscador-item" data-id="${v.variante_id}">

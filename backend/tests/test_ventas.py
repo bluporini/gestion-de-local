@@ -226,3 +226,125 @@ def test_nota_de_la_venta_se_guarda_al_crear_y_se_edita_sin_tocar_lo_demas(clien
     assert editada["canal"] == "virtual"
     assert editada["total"] == v["total"]
     assert stock_variante(a) == 3
+
+
+# ---------- Editar la fecha ----------
+
+def _hoy_local():
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(hours=3)).date()
+
+
+def _fijar_fecha_utc(venta_id, fecha_utc):
+    import app.database as database
+    conn = database.get_db()
+    conn.execute("UPDATE ventas SET fecha = ? WHERE id = ?", (fecha_utc, venta_id))
+    conn.commit()
+    conn.close()
+
+
+def test_editar_fecha_mueve_el_dia_conserva_la_hora_y_regenera_el_codigo(client, variantes, vender):
+    from datetime import timedelta
+    a, _ = variantes
+    v = vender([{"variante_id": a, "cantidad": 1}])
+    hoy = _hoy_local()
+    # 14:30 local de hoy = 17:30 UTC
+    _fijar_fecha_utc(v["id"], f"{hoy.isoformat()} 17:30:00")
+    dia = hoy - timedelta(days=9)
+    otra_del_dia = client.post("/api/ventas/generica", json={
+        "fecha": dia.isoformat(), "monto": 100, "metodo_pago": "efectivo"}).get_json()
+
+    res = client.patch(f"/api/ventas/{v['id']}", json={"fecha": dia.isoformat()})
+
+    assert res.status_code == 200, res.get_json()
+    editada = venta(v["id"])
+    assert editada["fecha"] == f"{dia.isoformat()} 17:30:00"
+    clave = dia.strftime("%d%m%y")
+    assert otra_del_dia["codigo"] == f"{clave}001V"
+    assert editada["codigo"] == f"{clave}002V"
+    assert editada["total"] == v["total"] and editada["ganancia"] == v["ganancia"]
+    assert stock_variante(a) == 4
+
+
+def test_editar_fecha_al_mismo_dia_no_cambia_nada(client, variantes, vender):
+    a, _ = variantes
+    v = vender([{"variante_id": a, "cantidad": 1}])
+
+    res = client.patch(f"/api/ventas/{v['id']}", json={"fecha": _hoy_local().isoformat()})
+
+    assert res.status_code == 200
+    assert venta(v["id"])["codigo"] == v["codigo"]
+    assert venta(v["id"])["fecha"] == v["fecha"]
+
+
+def test_editar_fecha_mueve_la_venta_en_el_dashboard(client, variantes, vender):
+    from datetime import timedelta
+    a, _ = variantes
+    v = vender([{"variante_id": a, "cantidad": 1}])
+    hace_un_mes = _hoy_local() - timedelta(days=45)
+
+    client.patch(f"/api/ventas/{v['id']}", json={"fecha": hace_un_mes.isoformat()})
+
+    resumen = client.get("/api/dashboard/resumen").get_json()
+    assert resumen["ventas_hoy"] == 0
+    assert resumen["ventas_mes"] == 0
+
+
+@pytest.mark.parametrize("fecha, motivo", [
+    ("futura", "fecha futura"),
+    ("19/11/2026", "otro formato"),
+])
+def test_editar_fecha_invalida_da_400_y_no_cambia_nada(client, variantes, vender, fecha, motivo):
+    from datetime import timedelta
+    a, _ = variantes
+    v = vender([{"variante_id": a, "cantidad": 1}])
+    if fecha == "futura":
+        fecha = (_hoy_local() + timedelta(days=1)).isoformat()
+
+    res = client.patch(f"/api/ventas/{v['id']}", json={"fecha": fecha, "cliente": "X"})
+
+    assert res.status_code == 400, motivo
+    guardada = venta(v["id"])
+    assert guardada["codigo"] == v["codigo"] and guardada["cliente"] == v["cliente"]
+
+
+def test_editar_fecha_no_puede_quedar_despues_de_un_cambio(client, variantes, vender):
+    from datetime import timedelta
+    a, b = variantes
+    v = vender([{"variante_id": a, "cantidad": 1}])
+    hoy = _hoy_local()
+    _fijar_fecha_utc(v["id"], f"{(hoy - timedelta(days=10)).isoformat()} 15:00:00")
+    res = client.post("/api/cambios", json={
+        "venta_id": v["id"],
+        "items_devueltos": [{"variante_id": a, "cantidad": 1}],
+        "items_nuevos": [{"variante_id": b, "cantidad": 1}],
+        "monto_diferencia": 0,
+    })
+    assert res.status_code == 201, res.get_json()
+    # Se lleva el cambio a hace 5 días: la venta no puede quedar después de eso.
+    import app.database as database
+    conn = database.get_db()
+    conn.execute("UPDATE cambios SET fecha = ?", (f"{(hoy - timedelta(days=5)).isoformat()} 15:00:00",))
+    conn.commit()
+    conn.close()
+
+    despues = client.patch(f"/api/ventas/{v['id']}", json={"fecha": (hoy - timedelta(days=2)).isoformat()})
+    antes = client.patch(f"/api/ventas/{v['id']}", json={"fecha": (hoy - timedelta(days=7)).isoformat()})
+
+    assert despues.status_code == 400
+    assert antes.status_code == 200
+
+
+def test_editar_fecha_de_un_regalo(client, variantes):
+    from datetime import timedelta
+    a, _ = variantes
+    r = client.post("/api/ventas/regalo", json={
+        "fecha": _hoy_local().isoformat(), "items": [{"variante_id": a, "cantidad": 1}]}).get_json()
+    dia = _hoy_local() - timedelta(days=3)
+
+    res = client.patch(f"/api/ventas/{r['id']}", json={"fecha": dia.isoformat(), "metodo_pago": "efectivo"})
+
+    assert res.status_code == 200
+    guardada = venta(r["id"])
+    assert guardada["codigo"].startswith(dia.strftime("%d%m%y"))
+    assert guardada["metodo_pago"] == "regalo"

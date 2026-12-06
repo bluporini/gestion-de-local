@@ -41,6 +41,7 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap">
             <button class="btn" onclick="abrirModalCambio()">+ Registrar cambio</button>
             <button class="btn" onclick="abrirModalVenta()">+ Agregar venta</button>
+            <button class="btn" onclick="abrirModalRegalo()">+ Regalo</button>
             <button class="btn" onclick="abrirResumenCaja()">Resumen de caja</button>
             <button class="btn" onclick="abrirVentasUltimosMeses()">Ventas últimos 3 meses</button>
           </div>
@@ -213,6 +214,8 @@
           <div style="display:flex; gap:8px; align-items:center">
             <input type="date" id="fechaVentas" />
             <button class="btn secondary small" onclick="limpiarFiltroFechaVentas()">Ver todas</button>
+            <button class="btn" onclick="abrirModalIngresoGenerico()">+ Ingreso genérico</button>
+            <button class="btn" onclick="abrirModalRegalo()">+ Regalo</button>
             <button class="btn" onclick="abrirModalVenta()">+ Agregar venta</button>
           </div>
         </div>
@@ -363,7 +366,8 @@
       <section id="configuracion">
         <div class="config-grid">
 
-          <div style="display:flex; flex-direction:column; gap:20px;">
+          <!-- Columna izquierda: ajustes del negocio -->
+          <div class="config-columna">
             <div class="panel config-section">
               <h3>Tipos de prenda
                 <span class="help-icon"
@@ -393,45 +397,63 @@
             </div>
           </div>
 
-          <div class="panel config-section">
-            <h3>Respaldo de la base de datos
-              <span class="help-icon"
-                data-help="Sube una copia de seguridad de la base de datos local a la cuenta del administrador.">?</span>
-            </h3>
-            <p style="font-size:.82rem; color:var(--muted); margin-top:0; margin-bottom:12px;">
-              Guardar de forma segura tus datos en la nube.
-            </p>
-            <button type="button" class="btn secondary" id="btnBackupDrive" onclick="subirBackupSupabase()">
-              ☁️ Guardar respaldo
-            </button>
+          <!-- Columna derecha: datos y mantenimiento de la app -->
+          <div class="config-columna">
+            <div class="panel config-section">
+              <h3>Respaldo de la base de datos
+                <span class="help-icon"
+                  data-help="Sube una copia de seguridad de la base de datos local a la cuenta del administrador.">?</span>
+              </h3>
+              <p style="font-size:.82rem; color:var(--muted); margin-top:0; margin-bottom:12px;">
+                Guardar de forma segura tus datos en la nube.
+              </p>
+              <button type="button" class="btn secondary" id="btnBackupDrive" onclick="subirBackupSupabase()">
+                ☁️ Guardar respaldo
+              </button>
 
-            <div class="msg" id="msgBackupDrive"></div>
+              <div class="msg" id="msgBackupDrive"></div>
 
-            <h4 class="config-subtitulo">Restaurar desde archivo
-              <span class="help-icon"
-                data-help="Reemplaza TODOS los datos actuales por los del respaldo elegido (.db.gz descargado de Supabase, o .db). Antes se guarda una copia de los datos actuales por si hay que volver atrás.">?</span>
-            </h4>
-            <input type="file" id="archivoRestaurar" accept=".gz,.db" />
-            <button type="button" class="btn danger" id="btnRestaurar" onclick="restaurarDesdeArchivo()">
-              ♻️ Restaurar respaldo
-            </button>
-            <div class="msg" id="msgRestaurar"></div>
-          </div>
-
-          <div class="panel config-section">
-            <h3>Exportar a Excel
-              <span class="help-icon"
-                data-help="Descarga un archivo .csv que se abre con Excel.">?</span>
-            </h3>
-            <div class="exportar-fechas">
-              <label>Desde <input type="date" id="exportarDesde" /></label>
-              <label>Hasta <input type="date" id="exportarHasta" /></label>
+              <h4 class="config-subtitulo">Restaurar desde archivo
+                <span class="help-icon"
+                  data-help="Reemplaza TODOS los datos actuales por los del respaldo elegido (.db.gz descargado de Supabase, o .db). Antes se guarda una copia de los datos actuales por si hay que volver atrás.">?</span>
+              </h4>
+              <input type="file" id="archivoRestaurar" accept=".gz,.db" />
+              <button type="button" class="btn danger" id="btnRestaurar" onclick="restaurarDesdeArchivo()">
+                ♻️ Restaurar respaldo
+              </button>
+              <div class="msg" id="msgRestaurar"></div>
             </div>
-            <div class="exportar-botones">
-              <button type="button" class="btn secondary" onclick="exportarVentasCSV()">📊 Ventas del período</button>
-              <button type="button" class="btn secondary" onclick="exportarStockCSV()">📦 Stock actual</button>
+
+            <div class="panel config-section">
+              <h3>Exportar a Excel
+                <span class="help-icon"
+                  data-help="Descarga un archivo .csv que se abre con Excel.">?</span>
+              </h3>
+              <div class="exportar-fechas">
+                <label>Desde <input type="date" id="exportarDesde" /></label>
+                <label>Hasta <input type="date" id="exportarHasta" /></label>
+              </div>
+              <div class="exportar-botones">
+                <button type="button" class="btn secondary" onclick="exportarVentasCSV()">📊 Ventas del período</button>
+                <button type="button" class="btn secondary" onclick="exportarStockCSV()">📦 Stock actual</button>
+              </div>
+              <div class="msg" id="msgExportar"></div>
             </div>
-            <div class="msg" id="msgExportar"></div>
+
+            <div class="panel config-section">
+              <h3>Actualizaciones
+                <span class="help-icon"
+                  data-help="La app se actualiza sola al abrirla dos veces. Desde acá podés buscar e instalar una versión nueva en el momento.">?</span>
+              </h3>
+              <p style="font-size:.82rem; color:var(--muted); margin-top:0; margin-bottom:12px;">
+                Versión instalada: <strong id="versionApp">—</strong>
+              </p>
+              <div class="exportar-botones">
+                <button type="button" class="btn secondary" id="btnBuscarUpdate" onclick="buscarActualizacion()">🔄 Buscar actualizaciones</button>
+                <button type="button" class="btn" id="btnAplicarUpdate" style="display:none" onclick="aplicarActualizacion()">⬇️ Actualizar ahora</button>
+              </div>
+              <div class="msg" id="msgUpdate"></div>
+            </div>
           </div>
 
         </div>
@@ -497,15 +519,24 @@
     <!-- ===================== MODAL: VENTA ===================== -->
     <div class="modal-backdrop" id="modalVenta">
       <div class="modal">
-        <h3>Nueva venta</h3>
+        <h3 id="tituloModalVenta">Nueva venta</h3>
 
-        <label style="font-size:.78rem;color:var(--muted)">Cliente</label>
+        <label style="font-size:.78rem;color:var(--muted)" id="labelCliente">Cliente</label>
         <input id="inputCliente" placeholder="Nombre del cliente (opcional)" style="width:100%; margin-bottom:12px" />
 
         <label style="font-size:.78rem;color:var(--muted)">Canal de venta</label>
         <div class="canal-toggle" id="canalVenta">
           <button type="button" class="chip active" data-canal="local" onclick="seleccionarCanal('canalVenta', 'local')">🏪 Local</button>
           <button type="button" class="chip" data-canal="virtual" onclick="seleccionarCanal('canalVenta', 'virtual')">📱 Virtual</button>
+        </div>
+
+        <div id="bloqueRegalo" style="display:none; margin-bottom:12px">
+          <label style="font-size:.78rem;color:var(--muted)">Fecha del regalo</label>
+          <input id="inputFechaRegalo" type="date" style="width:100%; margin-bottom:8px" />
+          <label style="display:flex; align-items:center; gap:8px; font-size:.86rem; cursor:pointer">
+            <input type="checkbox" id="checkRestarCosto" onchange="renderCarrito()" />
+            Restar el costo de lo regalado de la ganancia
+          </label>
         </div>
 
         <label style="font-size:.78rem;color:var(--muted)">Buscar producto</label>
@@ -528,7 +559,7 @@
         <div id="carrito" style="margin:14px 0"></div>
 
         <div class="form-grid">
-          <div>
+          <div id="bloqueMetodoPago">
             <label>Método de pago</label>
             <select id="selectMetodoPago" onchange="onCambioMetodoPago()">
               <option value="efectivo">Efectivo</option>
@@ -539,7 +570,7 @@
             </select>
           </div>
           <div>
-            <label>Total</label>
+            <label id="labelTotalCarrito">Total</label>
             <input id="totalCarrito" disabled value="$0" />
           </div>
         </div>
@@ -567,9 +598,75 @@
 
         <div class="modal-actions">
           <button type="button" class="btn secondary" onclick="cerrarModal('modalVenta')">Cancelar</button>
-          <button type="button" class="btn" onclick="confirmarVenta()">Confirmar venta</button>
+          <button type="button" class="btn" id="btnConfirmarVenta" onclick="confirmarVenta()">Confirmar venta</button>
         </div>
         <div class="msg" id="msgVenta"></div>
+      </div>
+    </div>
+
+    <!-- ===================== MODAL: INGRESO GENÉRICO ===================== -->
+    <div class="modal-backdrop" id="modalIngresoGenerico">
+      <div class="modal" style="width:480px">
+        <h3>Ingreso genérico</h3>
+        <p style="font-size:.82rem;color:var(--muted);margin-top:0">
+          Una venta con solo el monto, sin productos. No toca el stock y no admite cambios.
+          Sirve para cargar ventas viejas.
+        </p>
+
+        <div class="form-grid">
+          <div>
+            <label>Fecha</label>
+            <input id="inputFechaIngreso" type="date" />
+          </div>
+          <div>
+            <label>Monto</label>
+            <input id="inputMontoIngreso" type="text" inputmode="numeric" class="input-monto" placeholder="0" />
+          </div>
+          <div>
+            <label>Ganancia (opcional)</label>
+            <input id="inputGananciaIngreso" type="text" inputmode="numeric" class="input-monto" placeholder="0" />
+          </div>
+          <div>
+            <label>Método de pago</label>
+            <select id="selectMetodoIngreso" onchange="onCambioMetodoIngreso()">
+              <option value="efectivo">Efectivo</option>
+              <option value="tarjeta_debito">Tarjeta débito</option>
+              <option value="tarjeta_credito">Tarjeta crédito</option>
+              <option value="transferencia">Transferencia</option>
+              <option value="otro">Otro</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="pago-extra" id="pagoTarjetaIngreso" style="display:none">
+          <label style="font-size:.78rem;color:var(--muted)">Tipo de tarjeta (opcional)</label>
+          <select id="selectTipoTarjetaIngreso" style="width:100%">
+            <option value="">No sé / no importa</option>
+            <option value="Visa">Visa</option>
+            <option value="Mastercard">Mastercard</option>
+            <option value="American Express">American Express</option>
+            <option value="Cabal">Cabal</option>
+            <option value="Otra">Otra</option>
+          </select>
+        </div>
+
+        <label style="font-size:.78rem;color:var(--muted); display:block; margin-top:10px">Cliente</label>
+        <input id="inputClienteIngreso" placeholder="Nombre del cliente (opcional)" style="width:100%; margin-bottom:12px" />
+
+        <label style="font-size:.78rem;color:var(--muted)">Canal de venta</label>
+        <div class="canal-toggle" id="canalIngreso">
+          <button type="button" class="chip active" data-canal="local" onclick="seleccionarCanal('canalIngreso', 'local')">🏪 Local</button>
+          <button type="button" class="chip" data-canal="virtual" onclick="seleccionarCanal('canalIngreso', 'virtual')">📱 Virtual</button>
+        </div>
+
+        <label style="font-size:.78rem;color:var(--muted); display:block; margin-top:10px">Observación (opcional)</label>
+        <textarea id="inputNotaIngreso" class="texto-nota" rows="2" placeholder="Notas sobre el ingreso..."></textarea>
+
+        <div class="modal-actions">
+          <button type="button" class="btn secondary" onclick="cerrarModal('modalIngresoGenerico')">Cancelar</button>
+          <button type="button" class="btn" onclick="confirmarIngresoGenerico()">Registrar ingreso</button>
+        </div>
+        <div class="msg" id="msgIngreso"></div>
       </div>
     </div>
 
@@ -578,6 +675,9 @@
       <div class="modal" style="width:420px">
         <h3>Editar venta</h3>
         <input type="hidden" id="ventaIdEdit" />
+        <label style="font-size:.78rem;color:var(--muted)">Fecha</label>
+        <input id="editFechaVenta" type="date" style="width:100%; margin-bottom:4px" />
+        <p style="font-size:.74rem; color:var(--muted); margin:0 0 12px">Si cambiás el día, se conserva la hora y el código de la venta se regenera con la nueva fecha.</p>
         <label style="font-size:.78rem;color:var(--muted)">Cliente</label>
         <input id="editCliente" style="width:100%; margin-bottom:12px" />
         <label style="font-size:.78rem;color:var(--muted)">Canal de venta</label>
@@ -585,14 +685,20 @@
           <button type="button" class="chip active" data-canal="local" onclick="seleccionarCanal('editCanal', 'local')">🏪 Local</button>
           <button type="button" class="chip" data-canal="virtual" onclick="seleccionarCanal('editCanal', 'virtual')">📱 Virtual</button>
         </div>
-        <label style="font-size:.78rem;color:var(--muted)">Método de pago</label>
-        <select id="editMetodoPago" style="width:100%">
-          <option value="efectivo">Efectivo</option>
-          <option value="tarjeta_debito">Tarjeta débito</option>
-          <option value="tarjeta_credito">Tarjeta crédito</option>
-          <option value="transferencia">Transferencia</option>
-          <option value="otro">Otro</option>
-        </select>
+        <label id="editBloqueRestarCosto" style="display:none; align-items:center; gap:8px; font-size:.86rem; cursor:pointer; margin:12px 0">
+          <input type="checkbox" id="editRestarCosto" />
+          Restar el costo de lo regalado de la ganancia
+        </label>
+        <div id="editBloqueMetodo">
+          <label style="font-size:.78rem;color:var(--muted)">Método de pago</label>
+          <select id="editMetodoPago" style="width:100%">
+            <option value="efectivo">Efectivo</option>
+            <option value="tarjeta_debito">Tarjeta débito</option>
+            <option value="tarjeta_credito">Tarjeta crédito</option>
+            <option value="transferencia">Transferencia</option>
+            <option value="otro">Otro</option>
+          </select>
+        </div>
         <p style="font-size:.78rem; color:var(--muted); margin-top:10px">Para cambiar productos o cantidades, borrá la
           venta y cargala de nuevo.</p>
         <div class="modal-actions">

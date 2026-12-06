@@ -72,7 +72,7 @@ def estadisticas_mensuales():
     cursor = conn.cursor()
 
     cursor.execute("""
-        SELECT fecha, total, ganancia, total_base, ganancia_base, canal FROM ventas
+        SELECT fecha, total, ganancia, total_base, ganancia_base, canal, regalo FROM ventas
         WHERE fecha >= ? AND estado = 'realizada'
     """, (desde,))
     for v in cursor.fetchall():
@@ -80,8 +80,11 @@ def estadisticas_mensuales():
         if mes in datos:
             datos[mes]["ingresos"] += v["total_base"] if v["total_base"] is not None else (v["total"] or 0)
             datos[mes]["ganancia"] += v["ganancia_base"] if v["ganancia_base"] is not None else (v["ganancia"] or 0)
-            datos[mes]["ventas"] += 1
-            datos[mes]["ventas_virtual" if v["canal"] == "virtual" else "ventas_local"] += 1
+            # Los regalos suman a la ganancia (si restan su costo) pero no
+            # cuentan como ventas, igual que en el dashboard.
+            if not v["regalo"]:
+                datos[mes]["ventas"] += 1
+                datos[mes]["ventas_virtual" if v["canal"] == "virtual" else "ventas_local"] += 1
 
     cursor.execute("SELECT fecha, monto_diferencia, ganancia FROM cambios WHERE fecha >= ?", (desde,))
     for c in cursor.fetchall():

@@ -206,10 +206,15 @@ def resumen():
 
     conn.close()
 
+    # Los regalos suman a la ganancia (si restan su costo) pero no son
+    # ventas: no cuentan en la cantidad.
+    def cantidad_ventas(lista):
+        return sum(1 for v in lista if not v.get("regalo"))
+
     return jsonify({
-        "ventas_hoy": len(ventas_hoy),
-        "ventas_semana": len(ventas_semana),
-        "ventas_mes": len(ventas_mes),
+        "ventas_hoy": cantidad_ventas(ventas_hoy),
+        "ventas_semana": cantidad_ventas(ventas_semana),
+        "ventas_mes": cantidad_ventas(ventas_mes),
         "ingresos_hoy": round(ingresos_hoy, 2),
         "ingresos_semana": round(ingresos_semana, 2),
         "ingresos_mes": round(ingresos_mes, 2),

@@ -46,7 +46,7 @@ def _rango_utc_para_dia_local(fecha_str):
 
     return desde_utc.strftime("%Y-%m-%d %H:%M:%S"), hasta_utc.strftime("%Y-%m-%d %H:%M:%S")
 
-def _generar_codigo_venta(cursor):
+def _generar_codigo_venta(cursor, dia_local=None):
     """Genera el próximo código secuencial de venta del día.
 
     El código tiene el formato ``DDMMYYNNNV``, donde:
@@ -62,6 +62,9 @@ def _generar_codigo_venta(cursor):
     ----------
     cursor : sqlite3.Cursor
         Cursor utilizado para consultar los códigos de venta existentes.
+    dia_local : datetime.date, optional
+        Día local para el que se genera el código. Por defecto, hoy. Se usa
+        al cargar ingresos genéricos con fecha pasada.
 
     Returns
     -------
@@ -83,8 +86,9 @@ def _generar_codigo_venta(cursor):
     ``190926001V``.
     """
 
-    ahora_local = datetime.now(timezone.utc) - timedelta(hours=OFFSET_ARGENTINA_HORAS)
-    clave_dia = ahora_local.strftime("%d%m%y")
+    if dia_local is None:
+        dia_local = _hoy_local()
+    clave_dia = dia_local.strftime("%d%m%y")
 
     cursor.execute("SELECT codigo FROM ventas WHERE codigo LIKE ?", (f"{clave_dia}%",))
     max_num = 0
@@ -95,6 +99,11 @@ def _generar_codigo_venta(cursor):
             max_num = max(max_num, int(cuerpo))
 
     return f"{clave_dia}{max_num + 1:03d}V"
+
+def _hoy_local():
+    """Devuelve la fecha de hoy en hora local de Argentina."""
+    return (datetime.now(timezone.utc) - timedelta(hours=OFFSET_ARGENTINA_HORAS)).date()
+
 
 @ventas_bp.get("")
 def listar_ventas():
@@ -242,6 +251,9 @@ def buscar_ventas():
     q : str
         Texto utilizado para buscar coincidencias en el código de la
         venta o en el nombre del cliente.
+    para_cambio : str, optional
+        Si viene (con cualquier valor), excluye los ingresos genéricos y los
+        regalos, que no admiten cambios. Lo usa el buscador de cambios.
 
     Returns
     -------
@@ -270,9 +282,12 @@ def buscar_ventas():
     conn = get_db()
     cursor = conn.cursor()
     comodin = f"%{q}%"
-    cursor.execute("""
+    # Los cambios no admiten ingresos genéricos (no tienen productos) ni
+    # regalos (no se cobraron); los envíos sí pueden vincularse a ellos.
+    filtro_cambio = "AND generica = 0 AND regalo = 0" if request.args.get("para_cambio") else ""
+    cursor.execute(f"""
         SELECT * FROM ventas
-        WHERE estado = 'realizada' AND (codigo LIKE ? OR cliente LIKE ?)
+        WHERE estado = 'realizada' {filtro_cambio} AND (codigo LIKE ? OR cliente LIKE ?)
         ORDER BY fecha DESC LIMIT 15
     """, (comodin, comodin))
     ventas_rows = cursor.fetchall()
@@ -302,6 +317,115 @@ def buscar_ventas():
 
     conn.close()
     return jsonify(data)
+
+def _validar_items(cursor, items):
+    """Valida los ítems de una venta o regalo contra la base y el stock.
+
+    Parameters
+    ----------
+    cursor : sqlite3.Cursor
+    items : list of dict
+        Cada uno con ``variante_id`` y ``cantidad``.
+
+    Returns
+    -------
+    tuple
+        ``(variantes, None)`` si todo es válido, donde cada elemento de
+        ``variantes`` tiene ``variante_id``, ``producto_id``, ``cantidad``,
+        ``precio`` y ``costo``; o ``(None, mensaje_de_error)``.
+    """
+    if not isinstance(items, list) or not items:
+        return None, "items debe ser una lista con al menos un producto"
+
+    variantes = []
+    # Cantidad pedida por variante en toda la venta: el carrito puede traer
+    # la misma variante en más de un ítem, y el stock se valida contra la suma.
+    pedido_por_variante = {}
+
+    for item in items:
+        if not isinstance(item, dict):
+            return None, "Cada item debe ser un objeto con variante_id y cantidad"
+
+        var_id = item.get("variante_id")
+        cantidad = item.get("cantidad")
+
+        if var_id is None or cantidad is None:
+            return None, "Cada item requiere variante_id y cantidad"
+
+        if not isinstance(cantidad, (int, float)) or cantidad <= 0:
+            return None, f"Cantidad inválida para variante {var_id}"
+
+        cursor.execute("""
+            SELECT vp.id, vp.stock_actual as stock, vp.producto_id, vp.costo, vp.precio as precio_venta
+            FROM variantes_producto vp
+            WHERE vp.id = ?
+        """, (var_id,))
+        variante = cursor.fetchone()
+
+        if not variante:
+            return None, f"Variante {var_id} no encontrada"
+
+        pedido_por_variante[var_id] = pedido_por_variante.get(var_id, 0) + cantidad
+        if variante["stock"] < pedido_por_variante[var_id]:
+            return None, f"Stock insuficiente para variante {var_id}"
+
+        variantes.append({
+            "variante_id": var_id,
+            "producto_id": variante["producto_id"],
+            "cantidad": cantidad,
+            "precio": variante["precio_venta"] or 0,
+            "costo": variante["costo"] or 0,
+        })
+
+    return variantes, None
+
+
+def _insertar_items(cursor, venta_id, items_payload):
+    """Guarda los ítems de la venta y descuenta su stock de cada variante.
+
+    ``productos.stock_actual`` lo actualizan los triggers de schema.sql.
+    """
+    for ip in items_payload:
+        cursor.execute("""
+            INSERT INTO venta_items (venta_id, producto_id, variante_id, cantidad, precio_unitario, costo_unitario, subtotal, ganancia_item)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            venta_id, ip["producto_id"], ip["variante_id"], ip["cantidad"],
+            ip["precio_unitario"], ip["costo_unitario"], ip["subtotal"], ip["ganancia_item"]
+        ))
+
+        cursor.execute("""
+            UPDATE variantes_producto
+            SET stock_actual = stock_actual - ?
+            WHERE id = ?
+        """, (ip["cantidad"], ip["variante_id"]))
+
+
+def _dia_y_fecha_utc(fecha_str):
+    """Interpreta el día local elegido para un ingreso genérico o un regalo.
+
+    Returns
+    -------
+    tuple
+        ``(dia, fecha_utc_str, None)`` o ``(None, None, mensaje_de_error)``.
+        Si el día es hoy, la fecha es la hora actual; si es un día pasado,
+        las 12:00 hora local, que cae dentro del día en cualquier cálculo
+        por día, semana o mes.
+    """
+    try:
+        dia = datetime.strptime(fecha_str or "", "%Y-%m-%d").date()
+    except ValueError:
+        return None, None, "fecha es requerida con formato YYYY-MM-DD"
+    hoy = _hoy_local()
+    if dia > hoy:
+        return None, None, "La fecha no puede ser futura"
+
+    if dia == hoy:
+        fecha_utc = datetime.now(timezone.utc)
+    else:
+        fecha_utc = datetime(dia.year, dia.month, dia.day, 12) + timedelta(hours=OFFSET_ARGENTINA_HORAS)
+    return dia, fecha_utc.strftime("%Y-%m-%d %H:%M:%S"), None
+
 
 @ventas_bp.post("")
 def crear_venta():
@@ -433,47 +557,18 @@ def crear_venta():
     conn = get_db()
     cursor = conn.cursor()
 
+    variantes, error = _validar_items(cursor, items)
+    if error:
+        conn.close()
+        return jsonify({"error": error}), 400
+
     items_payload = []
     total = 0
     ganancia_total = 0
-    # Cantidad pedida por variante en toda la venta: el carrito puede traer
-    # la misma variante en más de un ítem, y el stock se valida contra la suma.
-    pedido_por_variante = {}
-
-    for item in items:
-        if not isinstance(item, dict):
-            conn.close()
-            return jsonify({"error": "Cada item debe ser un objeto con variante_id y cantidad"}), 400
-
-        var_id = item.get("variante_id")
-        cantidad = item.get("cantidad")
-
-        if var_id is None or cantidad is None:
-            conn.close()
-            return jsonify({"error": "Cada item requiere variante_id y cantidad"}), 400
-
-        if not isinstance(cantidad, (int, float)) or cantidad <= 0:
-            conn.close()
-            return jsonify({"error": f"Cantidad inválida para variante {var_id}"}), 400
-
-        cursor.execute("""
-            SELECT vp.id, vp.stock_actual as stock, vp.producto_id, vp.costo, vp.precio as precio_venta
-            FROM variantes_producto vp
-            WHERE vp.id = ?
-        """, (var_id,))
-        variante = cursor.fetchone()
-
-        if not variante:
-            conn.close()
-            return jsonify({"error": f"Variante {var_id} no encontrada"}), 400
-
-        pedido_por_variante[var_id] = pedido_por_variante.get(var_id, 0) + cantidad
-        if variante["stock"] < pedido_por_variante[var_id]:
-            conn.close()
-            return jsonify({"error": f"Stock insuficiente para variante {var_id}"}), 400
-
-        precio_unitario = variante["precio_venta"]
-        costo_unitario = variante["costo"]
+    for v in variantes:
+        precio_unitario = v["precio"]
+        costo_unitario = v["costo"]
+        cantidad = v["cantidad"]
         subtotal = round(precio_unitario * cantidad, 2)
         ganancia_item = round((precio_unitario - costo_unitario) * cantidad, 2)
 
@@ -481,13 +576,11 @@ def crear_venta():
         ganancia_total += ganancia_item
 
         items_payload.append({
-            "variante_id": var_id,
-            "cantidad": cantidad,
+            **v,
             "precio_unitario": precio_unitario,
             "costo_unitario": costo_unitario,
             "subtotal": subtotal,
             "ganancia_item": ganancia_item,
-            "producto_id": variante["producto_id"]
         })
 
     total = round(total, 2)
@@ -521,22 +614,7 @@ def crear_venta():
 
     venta_id = cursor.lastrowid
 
-    # Insertar ítems y descontar stock por variante y producto
-    for ip in items_payload:
-        cursor.execute("""
-            INSERT INTO venta_items (venta_id, producto_id, variante_id, cantidad, precio_unitario, costo_unitario, subtotal, ganancia_item)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            venta_id, ip["producto_id"], ip["variante_id"], ip["cantidad"],
-            ip["precio_unitario"], ip["costo_unitario"], ip["subtotal"], ip["ganancia_item"]
-        ))
-
-        # Descontar stock de la variante
-        cursor.execute("""
-            UPDATE variantes_producto 
-            SET stock_actual = stock_actual - ? 
-            WHERE id = ?
-        """, (ip["cantidad"], ip["variante_id"]))
+    _insertar_items(cursor, venta_id, items_payload)
 
     conn.commit()
 
@@ -547,13 +625,261 @@ def crear_venta():
     return jsonify(venta), 201
 
 
+def _numero_o_none(valor):
+    """Convierte ``valor`` a float; devuelve None si viene vacío o no es un número."""
+    if valor is None or valor == "":
+        return None
+    if isinstance(valor, bool):
+        return None
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+@ventas_bp.post("/generica")
+def crear_ingreso_generico():
+    """Registra un ingreso genérico: una venta con solo un monto, sin productos.
+
+    Sirve para cargar ventas viejas (anteriores a usar la app) o ventas de
+    las que no se registraron los productos. No toca el stock y no tiene
+    ítems, así que no se le pueden hacer cambios. Cuenta en ingresos y
+    ganancias igual que cualquier venta ``realizada``.
+
+    JSON Parameters
+    ---------------
+    fecha : str
+        Día local de la venta, ``YYYY-MM-DD``. No puede ser futuro. Si es
+        hoy, se registra con la hora actual; si es un día pasado, a las
+        12:00 hora local.
+    monto : float
+        Total de la venta. Debe ser mayor que cero.
+    ganancia : float, optional
+        Ganancia de la venta, entre 0 y ``monto``. Si no viene, es 0.
+    metodo_pago : str
+        Método de pago.
+    tipo_tarjeta : str, optional
+        Solo se guarda para pagos con tarjeta; es opcional porque en
+        ventas viejas puede no saberse.
+    canal : str, optional
+        ``"local"`` (por defecto) o ``"virtual"``.
+    cliente : str, optional
+    nota : str, optional
+
+    Returns
+    -------
+    flask.Response
+        La venta creada y código HTTP ``201``, o ``400`` si algún dato es
+        inválido.
+    """
+    body = request.get_json(force=True) or {}
+    metodo_pago = body.get("metodo_pago")
+    canal = body.get("canal") or "local"
+    monto = _numero_o_none(body.get("monto"))
+    ganancia_raw = body.get("ganancia")
+    ganancia = _numero_o_none(ganancia_raw)
+
+    if not metodo_pago:
+        return jsonify({"error": "metodo_pago es requerido"}), 400
+    if canal not in CANALES_VENTA:
+        return jsonify({"error": "canal debe ser 'local' o 'virtual'"}), 400
+    if monto is None or monto <= 0:
+        return jsonify({"error": "El monto debe ser un número mayor que cero"}), 400
+    if ganancia_raw not in (None, "") and ganancia is None:
+        return jsonify({"error": "La ganancia debe ser un número"}), 400
+    ganancia = ganancia or 0
+    if ganancia < 0 or ganancia > monto:
+        return jsonify({"error": "La ganancia tiene que estar entre 0 y el monto"}), 400
+
+    dia, fecha_utc, error = _dia_y_fecha_utc(body.get("fecha"))
+    if error:
+        return jsonify({"error": error}), 400
+
+    monto = round(monto, 2)
+    ganancia = round(ganancia, 2)
+
+    conn = get_db()
+    cursor = conn.cursor()
+    codigo_venta = _generar_codigo_venta(cursor, dia)
+
+    cursor.execute("""
+        INSERT INTO ventas (codigo, fecha, cliente, metodo_pago, tipo_tarjeta, monto_pagado, vuelto,
+                            total, ganancia, estado, total_base, ganancia_base, canal, nota, generica)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, 'realizada', ?, ?, ?, ?, 1)
+    """, (
+        codigo_venta,
+        fecha_utc,
+        body.get("cliente") or None,
+        metodo_pago,
+        (body.get("tipo_tarjeta") or None) if metodo_pago in ("tarjeta_credito", "tarjeta_debito") else None,
+        monto, ganancia, monto, ganancia,
+        canal,
+        body.get("nota") or "",
+    ))
+    venta_id = cursor.lastrowid
+    conn.commit()
+
+    cursor.execute("SELECT * FROM ventas WHERE id = ?", (venta_id,))
+    venta = dict(cursor.fetchone())
+    conn.close()
+    return jsonify(venta), 201
+
+
+@ventas_bp.post("/regalo")
+def crear_regalo():
+    """Registra un regalo: productos que salen del stock sin cobrarse.
+
+    Se guarda como una venta con ``regalo = 1``, total $0 y
+    ``metodo_pago = "regalo"``. No suma a la cantidad de ventas del
+    dashboard ni de Estadísticas, y no admite cambios.
+
+    JSON Parameters
+    ---------------
+    fecha : str
+        Día local del regalo, ``YYYY-MM-DD``. No puede ser futuro (mismas
+        reglas que el ingreso genérico).
+    items : list of dict
+        ``variante_id`` y ``cantidad``, igual que en una venta.
+    restar_costo : bool, optional
+        Si es verdadero, el costo de lo regalado se resta de la ganancia
+        (la ganancia del regalo queda negativa). Si no, la ganancia es 0.
+    cliente : str, optional
+        A quién se regaló.
+    canal : str, optional
+        ``"local"`` (por defecto) o ``"virtual"``.
+    nota : str, optional
+        Motivo u observación.
+
+    Returns
+    -------
+    flask.Response
+        El regalo creado y código HTTP ``201``, o ``400`` si algún dato es
+        inválido o no hay stock.
+    """
+    body = request.get_json(force=True) or {}
+    canal = body.get("canal") or "local"
+    restar_costo = body.get("restar_costo") is True
+
+    if canal not in CANALES_VENTA:
+        return jsonify({"error": "canal debe ser 'local' o 'virtual'"}), 400
+
+    dia, fecha_utc, error = _dia_y_fecha_utc(body.get("fecha"))
+    if error:
+        return jsonify({"error": error}), 400
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    variantes, error = _validar_items(cursor, body.get("items"))
+    if error:
+        conn.close()
+        return jsonify({"error": error}), 400
+
+    items_payload = []
+    ganancia_total = 0
+    for v in variantes:
+        ganancia_item = round(-v["costo"] * v["cantidad"], 2) if restar_costo else 0
+        ganancia_total += ganancia_item
+        items_payload.append({
+            **v,
+            "precio_unitario": 0,
+            "costo_unitario": v["costo"],
+            "subtotal": 0,
+            "ganancia_item": ganancia_item,
+        })
+    ganancia_total = round(ganancia_total, 2)
+
+    codigo_venta = _generar_codigo_venta(cursor, dia)
+    cursor.execute("""
+        INSERT INTO ventas (codigo, fecha, cliente, metodo_pago, total, ganancia, estado,
+                            total_base, ganancia_base, canal, nota, regalo)
+        VALUES (?, ?, ?, 'regalo', 0, ?, 'realizada', 0, ?, ?, ?, 1)
+    """, (
+        codigo_venta, fecha_utc, body.get("cliente") or None,
+        ganancia_total, ganancia_total, canal, body.get("nota") or "",
+    ))
+    venta_id = cursor.lastrowid
+    _insertar_items(cursor, venta_id, items_payload)
+    conn.commit()
+
+    cursor.execute("SELECT * FROM ventas WHERE id = ?", (venta_id,))
+    venta = dict(cursor.fetchone())
+    conn.close()
+    return jsonify(venta), 201
+
+
+def _ganancia_de_regalo(cursor, venta_id, restar_costo):
+    """Recalcula la ganancia de un regalo según si resta o no su costo.
+
+    Actualiza ``ganancia_item`` de cada ítem y devuelve los valores de
+    ``ganancia`` y ``ganancia_base`` para la venta. Los regalos no admiten
+    cambios, así que ambos coinciden.
+    """
+    cursor.execute("SELECT id, cantidad, costo_unitario FROM venta_items WHERE venta_id = ?", (venta_id,))
+    total = 0
+    for item in cursor.fetchall():
+        ganancia_item = round(-(item["costo_unitario"] or 0) * item["cantidad"], 2) if restar_costo else 0
+        total += ganancia_item
+        cursor.execute("UPDATE venta_items SET ganancia_item = ? WHERE id = ?", (ganancia_item, item["id"]))
+    total = round(total, 2)
+    return {"ganancia": total, "ganancia_base": total}
+
+
+def _parsear_fecha_db(fecha_str):
+    """Convierte una fecha guardada en la base (UTC) a ``datetime`` sin zona."""
+    texto = str(fecha_str)
+    if "T" in texto:
+        return datetime.fromisoformat(texto.replace("Z", "+00:00")).replace(tzinfo=None)
+    return datetime.strptime(texto.split(".")[0], "%Y-%m-%d %H:%M:%S")
+
+
+def _cambio_de_dia(cursor, venta, fecha_str):
+    """Calcula la nueva fecha y el nuevo código al mover una venta de día.
+
+    Conserva la hora local original. Si el día no cambia, no hay nada que
+    actualizar.
+
+    Returns
+    -------
+    tuple
+        ``({"fecha": ..., "codigo": ...}, None)``, ``({}, None)`` si el día
+        es el mismo, o ``(None, mensaje_de_error)``.
+    """
+    try:
+        dia = datetime.strptime(fecha_str, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None, "fecha debe tener formato YYYY-MM-DD"
+    if dia > _hoy_local():
+        return None, "La fecha no puede ser futura"
+
+    offset = timedelta(hours=OFFSET_ARGENTINA_HORAS)
+    original_local = _parsear_fecha_db(venta["fecha"]) - offset
+    if dia == original_local.date():
+        return {}, None
+
+    # Un cambio no puede ser anterior a la venta que cambia.
+    cursor.execute("SELECT MIN(fecha) AS primera FROM cambios WHERE venta_id = ?", (venta["id"],))
+    primera = cursor.fetchone()["primera"]
+    if primera:
+        dia_cambio = (_parsear_fecha_db(primera) - offset).date()
+        if dia > dia_cambio:
+            return None, (f"La venta tiene un cambio del {dia_cambio.strftime('%d/%m/%Y')}: "
+                          "no puede quedar con una fecha posterior")
+
+    nueva_utc = datetime.combine(dia, original_local.time()) + offset
+    return {
+        "fecha": nueva_utc.strftime("%Y-%m-%d %H:%M:%S"),
+        "codigo": _generar_codigo_venta(cursor, dia),
+    }, None
+
+
 @ventas_bp.patch("/<int:venta_id>")
 def editar_venta(venta_id):
     """Actualiza datos generales de una venta.
 
-    Permite modificar únicamente el cliente, el método de pago, el canal
-    y la nota de una venta existente. No modifica sus ítems, cantidades, precios, total,
-    ganancia ni stock.
+    Permite modificar únicamente el cliente, el método de pago, el canal,
+    la nota y el día de una venta existente. No modifica sus ítems,
+    cantidades, precios, total, ganancia ni stock.
 
     Parameters
     ----------
@@ -574,6 +900,17 @@ def editar_venta(venta_id):
     nota : str, optional
         Observación libre sobre la venta.
 
+    fecha : str, optional
+        Nuevo día local de la venta, ``YYYY-MM-DD``. Se conserva la hora
+        original y el código se regenera con el nuevo día (siguiente número
+        libre). No puede ser futuro ni posterior a un cambio de la venta.
+
+    restar_costo : bool, optional
+        Solo para regalos: si es verdadero, la ganancia pasa a ser menos el
+        costo de lo regalado; si es falso, 0. Usa el costo guardado en cada
+        ítem (el que tenía el producto al regalarlo). En otras ventas se
+        ignora.
+
     Returns
     -------
     flask.Response
@@ -584,15 +921,19 @@ def editar_venta(venta_id):
 
     Notes
     -----
-    Los campos distintos de ``cliente``, ``metodo_pago``, ``canal`` y
-    ``nota`` se ignoran.
+    Los campos distintos de ``cliente``, ``metodo_pago``, ``canal``,
+    ``nota``, ``fecha`` y ``restar_costo`` se ignoran.
     """
 
     body = request.get_json(force=True) or {}
     campos_permitidos = ["cliente", "metodo_pago", "canal", "nota"]
     payload = {k: v for k, v in body.items() if k in campos_permitidos and v is not None}
+    fecha_pedida = body.get("fecha")
+    restar_costo = body.get("restar_costo")
+    if restar_costo is not None and not isinstance(restar_costo, bool):
+        return jsonify({"error": "restar_costo debe ser true o false"}), 400
 
-    if not payload:
+    if not payload and not fecha_pedida and restar_costo is None:
         return jsonify({"error": "Nada para actualizar"}), 400
 
     if "canal" in payload and payload["canal"] not in CANALES_VENTA:
@@ -601,13 +942,35 @@ def editar_venta(venta_id):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM ventas WHERE id = ?", (venta_id,))
-    if not cursor.fetchone():
+    actual = cursor.fetchone()
+    if not actual:
         conn.close()
         return jsonify({"error": "Venta no encontrada"}), 404
 
-    # Los nombres de columna salen de campos_permitidos, no del body.
-    asignaciones = ", ".join(f"{campo} = ?" for campo in payload)
-    cursor.execute(f"UPDATE ventas SET {asignaciones} WHERE id = ?", (*payload.values(), venta_id))
+    # Un regalo no se cobró: su método de pago queda siempre en "regalo".
+    if actual["regalo"]:
+        payload.pop("metodo_pago", None)
+    else:
+        restar_costo = None
+    if not payload and not fecha_pedida and restar_costo is None:
+        conn.close()
+        return jsonify({"error": "Nada para actualizar"}), 400
+
+    if restar_costo is not None:
+        payload.update(_ganancia_de_regalo(cursor, venta_id, restar_costo))
+
+    if fecha_pedida:
+        cambios_fecha, error = _cambio_de_dia(cursor, actual, fecha_pedida)
+        if error:
+            conn.close()
+            return jsonify({"error": error}), 400
+        payload.update(cambios_fecha)
+
+    if payload:
+        # Los nombres de columna salen de campos_permitidos (y de
+        # _cambio_de_dia), no del body.
+        asignaciones = ", ".join(f"{campo} = ?" for campo in payload)
+        cursor.execute(f"UPDATE ventas SET {asignaciones} WHERE id = ?", (*payload.values(), venta_id))
 
     conn.commit()
     cursor.execute("SELECT * FROM ventas WHERE id = ?", (venta_id,))

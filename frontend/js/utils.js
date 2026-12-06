@@ -18,6 +18,35 @@ export function esc(v) {
 }
 
 /**
+ * Pasa un texto a minúsculas y le saca las tildes ("Clásico" -> "clasico",
+ * "Niño" -> "nino"), para buscar sin que importen.
+ *
+ * @param {*} v - Texto a normalizar (null/undefined se convierten en '').
+ * @returns {string} Texto normalizado.
+ */
+function normalizarBusqueda(v) {
+  return String(v ?? '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Indica si un texto contiene todas las palabras de una búsqueda.
+ *
+ * La búsqueda se separa por espacios y cada palabra se busca por su
+ * cuenta, en cualquier orden y sin distinguir mayúsculas ni tildes (la
+ * ñ cuenta como n): "rojo clasico" encuentra "Body Clásico (M/Rojo)".
+ *
+ * @param {string} texto - Texto donde buscar.
+ * @param {string} busqueda - Lo que escribió el usuario.
+ * @returns {boolean} true si están todas las palabras (o si la búsqueda está vacía).
+ */
+export function coincideBusqueda(texto, busqueda) {
+  const t = normalizarBusqueda(texto);
+  return normalizarBusqueda(busqueda).split(/\s+/).filter(Boolean)
+    .every(palabra => t.includes(palabra));
+}
+
+/**
  * Formatea un valor numérico como importe en pesos argentinos.
  *
  * Los valores no numéricos o nulos se consideran cero.
@@ -157,7 +186,7 @@ export function renderPaginacion(contenedorId, page, pageSize, total, callbackNa
  * @returns {string} HTML con la información del método de pago.
  */
 export function detallePago(v) {
-  const nombres = { efectivo: 'Efectivo', tarjeta_debito: 'Tarjeta débito', tarjeta_credito: 'Tarjeta crédito', transferencia: 'Transferencia', otro: 'Otro' };
+  const nombres = { efectivo: 'Efectivo', tarjeta_debito: 'Tarjeta débito', tarjeta_credito: 'Tarjeta crédito', transferencia: 'Transferencia', otro: 'Otro', regalo: 'Regalo' };
   let texto = nombres[v.metodo_pago] || esc(v.metodo_pago);
   if (v.metodo_pago === 'efectivo' && v.monto_pagado != null) {
     texto += `<br><span class="sub" style="color:var(--muted); font-size:.76rem">Pagó ${money(v.monto_pagado)} · Vuelto ${money(v.vuelto)}</span>`;

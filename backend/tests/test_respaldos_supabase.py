@@ -71,6 +71,36 @@ def test_en_desarrollo_el_respaldo_va_a_la_carpeta_desarrollo(client, storage):
     assert res.get_json()["archivo"] == ruta
 
 
+def test_no_sube_una_base_incompleta(client, storage, tmp_path, monkeypatch):
+    # Como las que subía la prueba de CI: solo la primera tabla de schema.sql.
+    import sqlite3
+    a_medio_crear = tmp_path / "a_medio_crear.db"
+    conn = sqlite3.connect(a_medio_crear)
+    conn.execute("CREATE TABLE tipos_prenda (id INTEGER PRIMARY KEY, nombre TEXT)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(respaldo, "get_db_path", lambda: str(a_medio_crear))
+
+    resultado = respaldo.hacer_backup_ahora()
+
+    assert resultado["ok"] is False
+    assert "incompleta" in resultado["error"]
+    assert storage.rutas == set()
+
+
+def test_el_respaldo_no_modifica_la_base(client, storage):
+    ruta = respaldo.get_db_path()
+    with open(ruta, "rb") as f:
+        antes = f.read()
+    mtime = os.path.getmtime(ruta)
+
+    assert respaldo.hacer_backup_ahora()["ok"] is True
+
+    with open(ruta, "rb") as f:
+        assert f.read() == antes
+    assert os.path.getmtime(ruta) == mtime
+
+
 def test_en_la_app_compilada_el_respaldo_va_a_la_carpeta_clienta(client, storage, monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
 

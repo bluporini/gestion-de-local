@@ -1,13 +1,15 @@
 import { $, apiUrlInput, apiFetch } from './api.js';
 import { money, esc, hoyISO, detallePago, parseFechaUTC, formatoFechaHora } from './utils.js';
 import { generarLineasCambios } from './cambios.js';
+import { TEXTO_INGRESO_GENERICO, BADGE_REGALO } from './ventas.js';
 
 const NOMBRES_METODO_PAGO = {
   efectivo: 'Efectivo',
   tarjeta_debito: 'Tarjeta débito',
   tarjeta_credito: 'Tarjeta crédito',
   transferencia: 'Transferencia',
-  otro: 'Otro'
+  otro: 'Otro',
+  regalo: 'Regalo'
 };
 
 export async function cargarDashboard() {
@@ -47,12 +49,13 @@ export async function cargarHistorialDia() {
       <td>${parseFechaUTC(v.fecha).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })}</td>
       <td>${esc(v.codigo) || '—'}</td>
       <td>${esc(v.cliente) || '—'}</td>
-      <td>${(v.venta_items || []).map(i => `${i.cantidad}× ${esc(i.variantes_producto?.productos?.nombre)}`).join('<br>')}</td>
+      <td>${v.generica ? TEXTO_INGRESO_GENERICO : (v.venta_items || []).map(i => `${i.cantidad}× ${esc(i.variantes_producto?.productos?.nombre)}`).join('<br>')}</td>
       <td>${detallePago(v)}</td>
       <td>${money(v.total)}</td>
       <td>${money(v.ganancia)}</td>
       <td>
         <span class="badge ${esc(v.estado)}">${esc(v.estado)}</span>
+        ${v.regalo ? BADGE_REGALO : ''}
         ${v.tiene_cambio ? '<span class="badge cambio">Cambio</span>' : ''}
       </td>
     </tr>`).join('') : '<tr><td colspan="7" class="empty">No hay ventas ese día</td></tr>';
@@ -63,17 +66,18 @@ function generarTextoResumenCaja(fecha, ventas, cambios) {
   const realizadas = ventas.filter(v => v.estado === 'realizada');
 
   const lineasVentas = ventas.map(v => {
-    const productos = (v.venta_items || [])
+    const productos = v.generica ? 'Ingreso genérico' : (v.venta_items || [])
       .map(i => `${i.cantidad}x ${i.variantes_producto?.productos?.nombre || ''}`)
       .join(', ') || '—';
     const metodo = NOMBRES_METODO_PAGO[v.metodo_pago] || v.metodo_pago;
-    const tag = v.estado === 'devolucion' ? ' (DEVOLUCIÓN)' : '';
+    const tag = v.estado === 'devolucion' ? ' (DEVOLUCIÓN)' : v.regalo ? ' (REGALO)' : '';
     return `${v.codigo || '—'} - ${productos} - ${metodo} - ${money(v.total)}${tag}`;
   });
 
   const totalesPorMetodo = {};
   let totalGeneral = 0;
-  realizadas.forEach(v => {
+  // Los regalos no entraron a caja: se listan arriba pero no suman por método.
+  realizadas.filter(v => !v.regalo).forEach(v => {
     totalGeneral += v.total;
     totalesPorMetodo[v.metodo_pago] = (totalesPorMetodo[v.metodo_pago] || 0) + v.total;
   });

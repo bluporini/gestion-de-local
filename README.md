@@ -16,7 +16,9 @@ Este repositorio es la versión pública para portfolio (publicada con autorizac
 ## Qué hace
 
 - **Productos con variantes** (talle, color, pack), cada una con su stock, costo, precio y margen. Códigos generados automáticamente.
-- **Ventas** con carrito, efectivo (calcula el vuelto) o tarjeta, códigos de venta por día y **canal de venta** (en el local o virtual).
+- **Ventas** con carrito, efectivo (calcula el vuelto) o tarjeta, códigos de venta por día y **canal de venta** (en el local o virtual). Se puede corregir el día de una venta.
+- **Ingresos genéricos** (solo un monto, con fecha elegible, para cargar ventas viejas) y **regalos** (salen del stock sin cobrar, con la opción de restar su costo de la ganancia).
+- **Búsqueda de productos** por palabras sueltas, sin importar el orden ni las tildes.
 - **Cambios y devoluciones parciales**: devolver una prenda y llevarse otra, con la diferencia de dinero y el impacto en stock y ganancia. Editables y reversibles.
 - **Dashboard y caja diaria**: ingresos y ganancia del día, semana y mes, stock bajo (con umbral configurable), un resumen de caja listo para enviar por WhatsApp o exportar a PDF, y el monto vendido en los últimos 3 meses.
 - **Estadísticas de 12 meses**: ingresos, ganancia, cantidad de ventas y ventas por canal, con gráficos hechos en HTML/CSS para que funcionen sin internet.
@@ -24,7 +26,7 @@ Este repositorio es la versión pública para portfolio (publicada con autorizac
 - **Notas**: una lista de pendientes con etiquetas, y observaciones en cada producto, venta y cambio.
 - **Exportar a Excel** (CSV) las ventas de un período y el stock.
 - **Respaldos automáticos** en Supabase al abrir y cerrar la app, y **restauración** desde un archivo de respaldo.
-- **Actualizaciones automáticas**: avisa cuando hay versión nueva y se actualiza al reabrirla.
+- **Actualizaciones automáticas**: avisa cuando hay versión nueva y se actualiza al reabrirla; también se pueden buscar a mano desde la ventana de inicio o desde Configuración.
 
 ## Requerimientos del cliente
 
@@ -40,7 +42,7 @@ Los requerimientos se definieron en reuniones con el cliente a lo largo del desa
 |---|---|
 | Backend | Python, Flask, SQLite (sin ORM) |
 | Frontend | HTML, CSS y JavaScript puro (ES modules, sin build) |
-| Escritorio | Tkinter (ventana de control) + PyInstaller (ejecutable único) |
+| Escritorio | Tkinter (ventana de control) + PyInstaller (`--onedir`: exe + `_internal/`) |
 | Instalador | Inno Setup (Windows), `.deb` (Linux) |
 | Nube | Supabase Storage (respaldos), GitHub Releases (actualizaciones) |
 | CI/CD | GitHub Actions: tests, build del `.exe` e instalador, publicación de releases |
@@ -64,7 +66,7 @@ flowchart LR
 
     S[("Supabase Storage<br/>respaldos")]
 
-    CI -->|publica .exe| R
+    CI -->|publica .zip| R
     U -->|token de solo lectura| R
     L -->|al abrir/cerrar:<br/>solo subida| S
     CI -->|limpieza diaria<br/>service_role| S

@@ -425,6 +425,12 @@ def crear_cambio():
     if not venta:
         conn.close()
         return jsonify({"error": "Venta no encontrada"}), 404
+    if venta["generica"]:
+        conn.close()
+        return jsonify({"error": "No se pueden hacer cambios sobre un ingreso genérico"}), 400
+    if venta["regalo"]:
+        conn.close()
+        return jsonify({"error": "No se pueden hacer cambios sobre un regalo"}), 400
 
     disponible = _cantidad_disponible_por_item(cursor, venta_id)
 

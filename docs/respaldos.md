@@ -37,7 +37,7 @@ Cuando la clienta tenga instalada una versión con carpetas, la raíz deja de re
 
 | Clave | Dónde está | Qué puede hacer en el bucket |
 |---|---|---|
-| `anon` (`SUPABASE_KEY`) | Embebida en `GestionDeLocal.exe` (y en el `.env` del `.deb`) | **Solo subir** archivos nuevos |
+| `anon` (`SUPABASE_KEY`) | Embebida en el build (`_internal/supabase.env`; y en el `.env` del `.deb`) | **Solo subir** archivos nuevos |
 | `service_role` (`SUPABASE_SERVICE_KEY`) | Solo en el secret de GitHub Actions | Todo (la usa la limpieza) |
 
 Cualquiera con el instalador puede extraer la clave anon. Por eso las políticas del bucket solo le permiten subir: no puede listar, descargar, sobrescribir ni borrar respaldos.

@@ -52,9 +52,10 @@ jobs:
       # acordarse de:
       #   1. Actualizar el target de este comando (launcher.py -> lo que sea).
       #   2. Revisar la ruta relativa de --add-data.
-      #   3. Actualizar las rutas de dist\GestionDeLocal.exe en los pasos
-      #      "Probar GestionDeLocal.exe" y "Copiar ejecutables..." de más abajo,
-      #      porque dependen de desde dónde se corrió pyinstaller.
+      #   3. Actualizar las rutas de dist\GestionDeLocal\ en los pasos
+      #      "Probar GestionDeLocal.exe", "Copiar ejecutables..." y
+      #      "Armar GestionDeLocal.zip" de más abajo, porque dependen de
+      #      desde dónde se corrió pyinstaller.
       # --paths backend: launcher.py hace `from app.main import create_app`,
       # y `app` vive en backend/app. PyInstaller analiza los imports desde
       # donde se corre este comando (raíz del checkout), no desde el
@@ -62,9 +63,10 @@ jobs:
       # este flag no empaqueta el paquete `app` y el .exe final falla con
       # "ModuleNotFoundError: No module named 'app'".
       # Credenciales de Supabase para los respaldos. Van EMBEBIDAS en el
-      # exe (--add-data) y no como .env suelto en el instalador: el
-      # updater solo reemplaza el .exe, así que un .env del instalador no
-      # le llegaría nunca a una instalación que se actualiza sola.
+      # build (--add-data, queda en _internal\) y no como .env suelto en
+      # el instalador: el updater solo reemplaza lo que trae el zip del
+      # release, así que un .env del instalador no le llegaría nunca a una
+      # instalación que se actualiza sola.
       # SUPABASE_KEY tiene que ser la clave anon, y el bucket "backups"
       # tiene que permitirle SOLO subir (ver docs/respaldos.md).
       - name: Generar supabase.env
@@ -81,16 +83,23 @@ jobs:
             "$PWD\supabase.env",
             "SUPABASE_URL=$env:SUPABASE_URL`nSUPABASE_KEY=$env:SUPABASE_KEY`n")
 
+      # --onedir (y NO --onefile): con --onefile el exe descomprime todo en
+      # una carpeta de %TEMP% al arrancar, y si Windows limpia %TEMP%
+      # con la app abierta (Sensor de almacenamiento, antivirus), el
+      # servidor sigue vivo pero sin frontend: la página carga sin
+      # estilos, logos ni datos. Con --onedir los archivos quedan en la
+      # carpeta de instalación (GestionDeLocal.exe + _internal\).
       - name: Compilar GestionDeLocal.exe
         run: |
           pyinstaller `
-            --onefile `
+            --onedir `
             --windowed `
             --name GestionDeLocal `
             --paths backend `
             --add-data "frontend;frontend" `
             --add-data "schema.sql;." `
             --add-data "supabase.env;." `
+            --add-data "version.json;." `
             launcher.py
 
       - name: Probar GestionDeLocal.exe
@@ -99,11 +108,16 @@ jobs:
           $stdout = "app_stdout.txt"
           $stderr = "app_stderr.txt"
 
+          # Sin esto, la prueba subiría su base vacía a los respaldos de
+          # la clienta y mandaría un reporte como si fuera ella (el exe
+          # lleva las credenciales de Supabase embebidas). Ver launcher.py.
+          $env:APP_MODO_PRUEBA = "1"
+
           # Ruta actualizada: ya no es "backend\dist\...", porque ahora
           # se compila desde la raíz (ver comentario en el paso de
           # compilación de más arriba).
           $process = Start-Process `
-            -FilePath "dist\GestionDeLocal.exe" `
+            -FilePath "dist\GestionDeLocal\GestionDeLocal.exe" `
             -PassThru `
             -RedirectStandardOutput $stdout `
             -RedirectStandardError $stderr
@@ -173,8 +187,17 @@ jobs:
       - name: Copiar ejecutables a la carpeta que espera el instalador
         run: |
           mkdir installer\dist
-          copy dist\GestionDeLocal.exe installer\dist\GestionDeLocal.exe
+          Copy-Item dist\GestionDeLocal installer\dist\GestionDeLocal -Recurse
           copy dist\updater.exe installer\dist\updater.exe
+
+      # Lo que descarga updater.exe para actualizar instalaciones
+      # existentes: la carpeta de --onedir entera (GestionDeLocal.exe +
+      # _internal\), dentro de una carpeta raíz GestionDeLocal/. Se arma
+      # con Python y no con Compress-Archive para que las rutas internas
+      # usen "/".
+      - name: Armar GestionDeLocal.zip
+        run: |
+          python -c "import shutil; shutil.make_archive('dist/GestionDeLocal', 'zip', 'dist', 'GestionDeLocal')"
 
       # updater.exe necesita un token para descargar del repo PRIVADO de
       # releases. RELEASES_READ_TOKEN: fine-grained PAT con "Contents:
@@ -238,10 +261,13 @@ jobs:
       # RELEASES_REPO_TOKEN: fine-grained PAT con "Contents: read and
       # write" solo sobre el repo de releases (variable RELEASES_REPO).
       #
-      # Se adjuntan dos .exe:
-      #   - GestionDeLocal.exe: lo descarga updater.exe para actualizar
-      #     instalaciones existentes (busca ese nombre exacto).
+      # Se adjuntan:
+      #   - GestionDeLocal.zip: lo descarga updater.exe para actualizar
+      #     instalaciones existentes (modo zip).
       #   - El instalador: para instalaciones nuevas.
+      # NO adjuntar GestionDeLocal.exe suelto: el updater lo prioriza
+      # sobre el zip (modo de cuando era --onefile) y, sin _internal\,
+      # ese exe no arranca.
       - name: Publicar release en el repo de releases
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
@@ -250,5 +276,5 @@ jobs:
           token: ${{ secrets.RELEASES_REPO_TOKEN }}
           tag_name: ${{ github.ref_name }}
           files: |
-            dist/GestionDeLocal.exe
+            dist/GestionDeLocal.zip
             installer/dist_installer/*.exe

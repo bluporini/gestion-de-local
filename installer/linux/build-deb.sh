@@ -38,8 +38,12 @@ echo "Compilando $APP_NAME para Linux..."
 # de correr pyinstaller (agregarlo en build-linux.yml, junto al paso
 # donde se instala dpkg), si no la compilación falla o el binario final
 # no puede abrir la ventana.
+#
+# --onedir (y NO --onefile): con --onefile el binario se descomprime en
+# /tmp al arrancar, y si el sistema limpia /tmp con la app abierta, el
+# servidor queda sin frontend. Con --onedir todo queda en /opt.
 pyinstaller \
-    --onefile \
+    --onedir \
     --name "$APP_NAME" \
     --distpath "$PYINSTALLER_DIR/dist" \
     --workpath "$PYINSTALLER_DIR/build" \
@@ -47,12 +51,14 @@ pyinstaller \
     --paths backend \
     --add-data "$(pwd)/frontend:frontend" \
     --add-data "$(pwd)/schema.sql:." \
+    --add-data "$(pwd)/version.json:." \
     launcher.py
 
 echo "Copiando archivos..."
 
-cp "$PYINSTALLER_DIR/dist/$APP_NAME" \
-   "$DEB_DIR/opt/$APP_NAME/$APP_NAME"
+# La carpeta entera: el binario y su _internal/.
+cp -r "$PYINSTALLER_DIR/dist/$APP_NAME/." \
+   "$DEB_DIR/opt/$APP_NAME/"
 
 cp "version.json" \
    "$DEB_DIR/opt/$APP_NAME/version.json"

@@ -3,7 +3,7 @@ import { money, esc, renderPaginacion } from './utils.js';
 import { botonNota, abrirModalNota } from './nota-modal.js';
 
 export let productosCache = [];
-export let variantesIndex = []; // lista plana para el buscador de venta: { variante_id, texto, precio, stock }
+export let variantesIndex = []; // lista plana para el buscador de venta: { variante_id, texto, precio, costo, stock }
 let paginaProductos = 1;
 let terminoBusquedaProductos = '';
 
@@ -225,6 +225,7 @@ export async function cargarIndiceBusqueda() {
       texto: `${p.nombre} — ${v.codigo} (${v.talle || ''}/${v.color || ''})`,
       sub: `Stock disponible: ${v.stock} · ${money(v.precio_venta)}`,
       precio: v.precio_venta,
+      costo: v.precio_costo || 0,
       stock: v.stock
     });
   }));

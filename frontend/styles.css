@@ -208,6 +208,11 @@ tr:hover td {
   color: #1d6f65;
 }
 
+.badge.regalo {
+  background: #fdeee2;
+  color: #a4501b;
+}
+
 .badge.bajo {
   background: #fff3e0;
   color: #b8710a;
@@ -605,6 +610,15 @@ select {
 
 .config-grid .config-section {
   max-width: none;
+}
+
+/* Cada columna apila sus paneles: así un panel alto de un lado no deja
+   un hueco en el otro (pasaba con la grilla de 2x2). */
+.config-columna {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
 }
 
 .tipos-list {

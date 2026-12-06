@@ -18,19 +18,24 @@ Flujo:
      lanzar la app.
 
 Modos de actualización (se elige automáticamente según los assets del release):
-  - MODO EXE (onefile, el que usa este proyecto): el release trae un asset
-    con el mismo nombre que app_executable (GestionDeLocal.exe). Se exige
-    match exacto para no confundirlo con el instalador, que también es un
-    .exe adjunto al release. El updater hace backup del exe actual
-    (GestionDeLocal_backup_<timestamp>.exe) y lo reemplaza directo.
-  - MODO ZIP (fallback, por si algún día también hay que tocar archivos
-    sueltos aparte del exe, como schema.sql o version.json): el release
-    trae un .zip que se descomprime y se copia por encima de install_dir.
+  - MODO ZIP (el que usa este proyecto desde que la app se compila con
+    --onedir): el release trae GestionDeLocal.zip con la carpeta que arma
+    PyInstaller (GestionDeLocal.exe + _internal/). Se hace backup de la
+    instalación en backup_<timestamp>/ (quedan los últimos 2), se
+    reemplaza _internal/ entera (para no dejar archivos de versiones
+    viejas) y se copia el resto por encima de install_dir. Si algo falla
+    a mitad de camino, se restaura el backup.
+  - MODO EXE (de cuando la app era --onefile; queda por compatibilidad):
+    el release trae un asset llamado exactamente como app_executable
+    (GestionDeLocal.exe). Se exige match exacto para no confundirlo con
+    el instalador, que también es un .exe adjunto al release. Con
+    --onedir NO hay que publicar ese asset: el exe solo, sin su
+    _internal/, no arranca.
 
 Requisitos del lado del repo:
   - Cada Release debe tener un tag tipo "v1.2.3" (o "1.2.3").
-  - Cada Release debe tener un asset llamado exactamente GestionDeLocal.exe
-    o, en su defecto, un .zip.
+  - Cada Release debe tener un .zip (o, en releases viejos, un asset
+    llamado exactamente GestionDeLocal.exe).
 
 Configuración (owner y ejecutable tienen valores por defecto; repo_name no):
   - Archivo updater_config.json junto a este script (lo genera el workflow):
@@ -64,6 +69,23 @@ from datetime import datetime
 import urllib.request
 import urllib.error
 
+# Verificar HTTPS con el sistema de certificados de Windows, igual que el
+# navegador. Sin esto, urllib usa solo los certificados raíz que Windows ya
+# tiene guardados, y Windows los baja recién cuando algún programa los pide
+# por su API: en una PC donde todavía no estaba el de GitHub, el updater
+# fallaba con CERTIFICATE_VERIFY_FAILED aunque GitHub abriera bien en el
+# navegador. También acepta los certificados que agregan los antivirus que
+# revisan conexiones seguras. Si no está instalado, se sigue con lo de antes.
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
+# Tope para cada conexión: sin esto, una red colgada deja el --check
+# esperando para siempre.
+TIMEOUT_RED_SEGUNDOS = 30
+
 # --------------------------------------------------------------------------
 # Configuración
 # --------------------------------------------------------------------------
@@ -85,6 +107,16 @@ PROTECTED_PATHS = {
     "backend/app/__pycache__",
     ".env",
 }
+
+# Carpetas que el zip trae completas y se reemplazan enteras (no se copia
+# encima): _internal/ es la carpeta de --onedir con Python, las librerías
+# y los archivos de la app (frontend/, schema.sql...). Si se copiara por
+# encima, quedarían archivos de versiones viejas mezclados.
+REPLACED_DIRS = ("_internal",)
+
+# Cuántas carpetas backup_<timestamp> conservar (cada una pesa lo que la
+# instalación entera).
+BACKUP_DIRS_TO_KEEP = 2
 
 
 def script_dir() -> Path:
@@ -175,13 +207,20 @@ def github_request(url: str, token: str, accept: str = "application/vnd.github+j
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     try:
         # Se devuelve abierta: el llamador la usa con `with` y la cierra.
-        return urllib.request.urlopen(req)
+        return urllib.request.urlopen(req, timeout=TIMEOUT_RED_SEGUNDOS)
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise SystemExit("[ERROR] Token de GitHub inválido o sin permisos.")
         if e.code == 404:
             raise SystemExit("[ERROR] Repo o release no encontrado (revisá owner/repo/privacidad).")
-        raise
+        raise SystemExit(f"[ERROR] GitHub respondió con error {e.code}.")
+    except (urllib.error.URLError, OSError) as e:
+        # Sin internet, certificado SSL rechazado, timeout... Como
+        # SystemExit, para que check_for_update lo deje en
+        # update_status.json: antes se cortaba sin escribir nada y el
+        # problema no se veía ni en los reportes.
+        motivo = getattr(e, "reason", None) or e
+        raise SystemExit(f"[ERROR] No se pudo conectar con GitHub: {motivo}")
 
 
 def get_latest_release(cfg: dict) -> dict:
@@ -194,8 +233,8 @@ def find_update_asset(release: dict, app_executable: str) -> dict:
     """
     Busca el asset a descargar, priorizando:
       1) Un asset cuyo nombre sea exactamente el ejecutable (GestionDeLocal.exe)
-         -> reemplazo directo de onefile.
-      2) Un asset .zip (modo carpeta completa, con overlay de archivos).
+         -> reemplazo directo (releases viejos, de cuando era --onefile).
+      2) Un asset .zip (modo carpeta completa: el de --onedir).
 
     No se toma "cualquier .exe": el release también trae el instalador
     (GestionDeLocal_Setup_x.y.z.exe) y no debe reemplazar a la app.
@@ -227,7 +266,8 @@ def download_asset(asset: dict, token: str, dest_path: Path):
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
 
     print(f"[INFO] Descargando {asset['name']} ({asset['size'] / 1024:.0f} KB)...")
-    with urllib.request.urlopen(req) as resp, open(dest_path, "wb") as out:
+    with urllib.request.urlopen(req, timeout=TIMEOUT_RED_SEGUNDOS) as resp, \
+            open(dest_path, "wb") as out:
         shutil.copyfileobj(resp, out)
     print(f"[INFO] Descarga completa -> {dest_path}")
 
@@ -294,6 +334,21 @@ def is_protected(rel_path: Path) -> bool:
     return any(rel_str == p or rel_str.startswith(p + "/") for p in PROTECTED_PATHS)
 
 
+def remove_tree(path: Path):
+    """Borra una carpeta reintentando: justo después del taskkill, Windows
+    puede tardar un momento en soltar las DLL de _internal/."""
+    for intento in range(10):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if intento == 9:
+                raise
+            time.sleep(1)
+
+
 def backup_current(install_dir: Path) -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_dir = install_dir / f"{BACKUP_DIR_PREFIX}{timestamp}"
@@ -302,6 +357,10 @@ def backup_current(install_dir: Path) -> Path:
     print(f"[INFO] Creando backup en {backup_dir} ...")
     for item in install_dir.iterdir():
         if item.name.startswith(BACKUP_DIR_PREFIX) or item == backup_dir:
+            continue
+        # Los backups del modo exe (GestionDeLocal_backup_*.exe) no hace
+        # falta duplicarlos.
+        if "_backup_" in item.name:
             continue
         rel = item.relative_to(install_dir)
         if is_protected(rel):
@@ -312,6 +371,31 @@ def backup_current(install_dir: Path) -> Path:
         else:
             shutil.copy2(item, dest)
     return backup_dir
+
+
+def restore_backup(backup_dir: Path, install_dir: Path):
+    """Vuelve a dejar la instalación como estaba antes de apply_update."""
+    print(f"[WARN] Restaurando la instalación desde {backup_dir} ...")
+    for name in REPLACED_DIRS:
+        if (backup_dir / name).is_dir():
+            remove_tree(install_dir / name)
+    for item in backup_dir.iterdir():
+        dest = install_dir / item.name
+        if item.is_dir():
+            shutil.copytree(item, dest, dirs_exist_ok=True)
+        else:
+            shutil.copy2(item, dest)
+
+
+def cleanup_old_backup_dirs(install_dir: Path, keep: int = BACKUP_DIRS_TO_KEEP):
+    """Borra las carpetas backup_<timestamp> viejas, dejando las últimas `keep`."""
+    backups = sorted(
+        (p for p in install_dir.glob(f"{BACKUP_DIR_PREFIX}*") if p.is_dir()),
+        key=lambda p: p.name,
+        reverse=True,
+    )
+    for old in backups[keep:]:
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def extract_update(zip_path: Path, extract_to: Path):
@@ -328,6 +412,10 @@ def apply_update(extracted_dir: Path, install_dir: Path):
     entries = list(extracted_dir.iterdir())
     if len(entries) == 1 and entries[0].is_dir():
         extracted_dir = entries[0]
+
+    for name in REPLACED_DIRS:
+        if (extracted_dir / name).is_dir():
+            remove_tree(install_dir / name)
 
     for root, dirs, files in os.walk(extracted_dir):
         root_path = Path(root)
@@ -410,6 +498,31 @@ def write_status_file(install_dir: Path, needs_update: bool, local_version: str,
         print(f"[WARN] No se pudo escribir {STATUS_FILENAME}: {e}")
 
 
+RESULT_FILENAME = "update_resultado.json"
+
+
+def write_result_file(install_dir: Path, ok: bool, from_version: str = "",
+                      to_version: str = "", error: str = ""):
+    """
+    Deja registrado cómo terminó el último intento de aplicar una
+    actualización (no el --check). La app lo manda en su reporte a
+    Supabase (backend/app/reportes.py): sin esto, una falla al reemplazar
+    el exe no dejaría rastro en ningún lado.
+    """
+    result = {
+        "ok": ok,
+        "from_version": from_version,
+        "to_version": to_version,
+        "error": error,
+        "at": datetime.now().isoformat(timespec="seconds"),
+    }
+    try:
+        with open(install_dir / RESULT_FILENAME, "w", encoding="utf-8") as f:
+            json.dump(result, f, indent=2, ensure_ascii=False)
+    except OSError as e:
+        print(f"[WARN] No se pudo escribir {RESULT_FILENAME}: {e}")
+
+
 def check_for_update(cfg: dict, install_dir: Path):
     local_version = get_local_version(install_dir)
     try:
@@ -431,7 +544,7 @@ def check_for_update(cfg: dict, install_dir: Path):
     return needs_update, release, local_version, remote_version
 
 
-def run_update(cfg: dict, release: dict):
+def run_update(cfg: dict, release: dict, from_version: str = ""):
     install_dir = Path(cfg["install_dir"])
     app_executable = cfg.get("app_executable", "")
     found = find_update_asset(release, app_executable)
@@ -458,10 +571,23 @@ def run_update(cfg: dict, release: dict):
             extract_dir = tmp_path / "extracted"
             extract_dir.mkdir()
             extract_update(downloaded_path, extract_dir)
-            backup_current(install_dir)
-            apply_update(extract_dir, install_dir)
+            backup_dir = backup_current(install_dir)
+            try:
+                apply_update(extract_dir, install_dir)
+            except BaseException:
+                # Sin esto, una falla a mitad de camino (archivo bloqueado,
+                # disco lleno) deja una instalación que no arranca.
+                try:
+                    restore_backup(backup_dir, install_dir)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[ERROR] No se pudo restaurar el backup: {e}")
+                raise
+            cleanup_old_backup_dirs(install_dir)
 
         set_local_version(install_dir, release["tag_name"])
+        # Antes de reabrir: la app nueva lo manda en su reporte al arrancar.
+        write_result_file(install_dir, ok=True, from_version=from_version,
+                          to_version=release["tag_name"])
         start_app(install_dir, app_executable)
 
     print("[OK] Actualización completada con éxito.")
@@ -480,13 +606,15 @@ def main():
 
     try:
         needs_update, release, local_v, remote_v = check_for_update(cfg, install_dir)
-    except SystemExit:
+    except SystemExit as e:
         if args.check:
             # Modo --check corre en segundo plano al arrancar la app: no
             # queremos que un error de red/token lo tire con código de
             # error ruidoso. Ya quedó registrado en update_status.json.
             print("[WARN] No se pudo chequear actualizaciones (ver update_status.json).")
             return
+        write_result_file(install_dir, ok=False, from_version=get_local_version(install_dir),
+                          error=str(e))
         raise
 
     if not needs_update:
@@ -499,7 +627,12 @@ def main():
         print("[INFO] Modo --check: no se aplica la actualización.")
         return
 
-    run_update(cfg, release)
+    try:
+        run_update(cfg, release, from_version=local_v)
+    except BaseException as e:  # noqa: BLE001 (incluye SystemExit de los pasos)
+        write_result_file(install_dir, ok=False, from_version=local_v, to_version=remote_v,
+                          error=str(e) or type(e).__name__)
+        raise
 
 
 if __name__ == "__main__":
