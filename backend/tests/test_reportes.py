@@ -154,6 +154,8 @@ def carpeta_updater(tmp_path, monkeypatch):
     _escribir(tmp_path / "version.json", {"version": "1.8.0"})
     monkeypatch.setattr(updater, "script_dir", lambda: tmp_path)
     monkeypatch.setattr(sys, "argv", ["updater.py"])
+    # Este repo no trae repo de releases por defecto (viene de updater_config.json).
+    monkeypatch.setenv("REPO_NAME", "releases-de-prueba")
     monkeypatch.setattr(updater, "get_latest_release", lambda cfg: {"tag_name": "v1.9.0", "assets": []})
     return tmp_path
 
